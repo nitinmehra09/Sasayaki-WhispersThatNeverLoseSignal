@@ -90,20 +90,26 @@
 
 ---
 
-## 4. Sections Pending Person B Input (**AB0.1** Handoff)
+## 4. BLE, Android OS, and UI Threat Surfaces (Integrated from Person B `AB0.1` Review Notes)
 
-> **[PENDING PERSON B REVIEW / INPUT — B0.1 & B0.2]**
-> Person B should add findings and review comments in the sections below after completing **B0.1** (BLE feasibility spike) and **B0.2** (`MessagingService` & Android skeleton):
+> Incorporates Person B's prepared inputs from [phase-0-b-review-notes.md](phase-0-b-review-notes.md). Physical 2–3 phone measurements from **B0.1** ([ble-feasibility-spike.md](ble-feasibility-spike.md)) remain pending before **AB0.2** freeze.
 
-### 4.1 BLE Physical-Layer & Ephemeral Advertising Threats *(Pending B0.1)*
-- [ ] Record observed Android BLE MAC/RPA rotation behavior and ephemeral advertising token rotation interval on the 3 physical test devices.
-- [ ] Assess GATT unauthenticated read/write spoofing, MTU negotiation downgrade attacks, and connection-slot exhaustion on tested OEM devices.
-- [ ] Record OEM background/Doze kills and foreground-service restart risks affecting reliable relay and panic-wipe teardown.
+### 4.1 BLE Physical-Layer, Permissions, and Ephemeral Advertising
+| ID | Threat | Mitigation / Control | Status |
+| --- | --- | --- | --- |
+| `T-17` | BLE advertising presence & RPA correlation | Rotate the 8-byte OmniMesh ephemeral ID in advertising/service data every 3–5 minutes to limit passive tracking. **Residual risk explicitly documented:** Advertising the fixed OmniMesh Service UUID (required for Android 8.1+ hardware `ScanFilter` screen-off scanning) still signals OmniMesh presence to nearby BLE scanners. | Agreed (`A` + `B`); rotation interval to confirm in **B0.1** |
+| `T-18` | Location metadata leakage via Android BLE permissions | On Android 12+ (`API 31+`), declare `BLUETOOTH_SCAN` with `android:usesPermissionFlags="neverForLocation"` so location permission is never requested. On Android 8–11 (`API 26–30`), document OS-mandated `ACCESS_FINE_LOCATION` clearly in onboarding. | Agreed (`B0.2` manifest); verify on physical tiers in **B0.1** |
+| `T-19` | Unauthenticated BLE peer DoS / GATT exhaustion | Enforce bounded per-neighbor frame rate (`5` frags/sec/peer), connection slot caps, and max frame size at the BLE adapter/router boundary; degrade non-fatally via `TransportUnavailabilityReason` when permissions are revoked or radio is off. | Agreed (`A` + `B`); physical GATT error/MTU limits pending **B0.1** |
+| `T-20` | OEM background/Doze kills disrupting relay or wipe | Use `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE` (API 34+) with guarded `SecurityException` checks, persistent notification, and Phase 1 onboarding guidance for OEM battery managers (Xiaomi/Samsung/OnePlus/Pixel). | Probe built; 30-min Doze findings pending **B0.1** |
 
-### 4.2 Android UI, Consent, and Permission Threats *(Pending B0.2)*
-- [ ] Review Internet Mode red-theme visibility (light/dark WCAG contrast, non-color text/icon cues, persistent notification one-tap "Turn off").
-- [ ] Review panic-wipe gesture usability vs. accidental trigger risk (triple-tap + cancellable 3-second countdown) and behavior if app is backgrounded mid-countdown.
-- [ ] Review permission-revocation handling (Android 12+ BLE permissions, notifications) so failures degrade safely without leaking traffic to internet.
+### 4.2 Android OS, Lockscreen, UI Consent, and Wipe Surface
+| ID | Threat | Mitigation / Control | Status |
+| --- | --- | --- | --- |
+| `T-21` | Lockscreen & notification content leakage | The persistent connected-device notification (`"Mesh running"` / `"Internet mode ON"`) MUST NEVER include message text, sender names, or fingerprints (`VISIBILITY_PUBLIC` only for generic mode status). Future message notifications MUST hide sensitive content on lockscreen by default. | Agreed (`A` + `B`) |
+| `T-22` | Cloud/ADB backup or device-transfer extraction | Enforced in `AndroidManifest.xml` (`android:allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`) and verified by `MainActivityRobolectricTest`; wrapped keys stored in `noBackupFilesDir/keys/`. | Verified in **B0.2** + **A0.2** |
+| `T-23` | UI/Router disagreement on Internet Mode state | Single reactive `MessagingService.internetConsent` source of truth drives the Material 3 red alert theme, top banner (`"INTERNET MODE ON..."` + `"BRIDGING for others"`), persistent red notification with one-tap `"Turn off"`, and per-message internet badge (`hasInternetTransport`), backed by router cutoff and `<= 250 ms` socket shutdown. | Agreed (`A` + `B`) |
+| `T-24` | Accidental or incomplete Panic Wipe | Triple-tap on app logo starts a cancellable 3-second `"Wiping... tap to cancel"` countdown; completion invokes `MessagingService.requestPanicWipe()`, deleting Android Keystore alias FIRST before closing/deleting files, with crash-recovery sentinel on next launch. | Agreed (`A` + `B`) |
+| `T-25` | Screenshot / recents exposure | Never render private key material (QR contact cards contain public keys only); evaluate optional `FLAG_SECURE` hardening toggle in Phase 8. | Agreed (`A` + `B`) |
 
 ---
 
@@ -111,10 +117,11 @@
 
 | Review Item | Person A Status | Person B Status |
 | --- | --- | --- |
-| Trust boundaries & v1 non-goals | Drafted (A0.1/A0.2) | Pending review |
-| Wire format, crypto composition & sender-in-ciphertext | Drafted ([protocol-spec.md](protocol-spec.md)) | Pending review |
-| Opaque relay retention & abuse/DoS bounds | Drafted ([protocol-spec.md](protocol-spec.md) §§7, 9) | Pending review + B0.1 BLE MTU check |
-| Nostr mailbox discovery & bridge privacy trade-off | Drafted ([protocol-spec.md](protocol-spec.md) §8.2) | Pending review |
-| Storage durability, SQLCipher/Keystore & key-first wipe | Drafted ([storage-and-keystore-contract.md](storage-and-keystore-contract.md)) | Pending review |
-| BLE spike findings, foreground service & UI consent threats | Awaiting B0.1 / B0.2 | Pending B0.1 / B0.2 |
-| Both contributors confirm build & CI run | Awaiting B0.2 skeleton | Pending B0.2 |
+| Trust boundaries & v1 non-goals | Drafted (A0.1/A0.2) | Reviewed via `phase-0-b-review-notes.md` |
+| Wire format, crypto composition & sender-in-ciphertext | Drafted ([protocol-spec.md](protocol-spec.md)) | Pending A's PR review |
+| Opaque relay retention & abuse/DoS bounds | Drafted ([protocol-spec.md](protocol-spec.md) §§7, 9) | Pending A's PR review + **B0.1** BLE MTU check |
+| Nostr mailbox discovery & bridge privacy trade-off | Drafted ([protocol-spec.md](protocol-spec.md) §8.2) | Pending A's PR review |
+| Storage durability, SQLCipher/Keystore & key-first wipe | Drafted ([storage-and-keystore-contract.md](storage-and-keystore-contract.md)) | Pending A's PR review |
+| `MessagingService` contract & 7 open questions | **Reviewed & answered** ([phase-0-a-review-notes.md](phase-0-a-review-notes.md)) | Drafted (**B0.2**) — pending confirmation of A's answers |
+| BLE spike physical findings (`B0.1`) | Awaiting B's real-phone run | **Blocked on 2–3 physical phones** (probe & matrix ready) |
+| Both contributors confirm build & CI run | Verifying locally on A's machine (this branch) | Verified locally by B; remote GitHub Actions CI run pending |

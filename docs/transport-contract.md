@@ -1,6 +1,7 @@
 # OmniMesh Transport Interface & Conformance Contract (Phase 0 Draft — v0.1)
 
-> **Status:** Draft by Person A (**A0.1**) — pending joint review (**AB0.1**) and dual approval (**AB0.2**).
+> **Status:** Draft by Person A (**A0.1**), updated during **AB0.1** with Person B's review notes ([phase-0-b-review-notes.md](phase-0-b-review-notes.md)) — pending **B0.1** real-phone MTU check and dual approval (**AB0.2**).
+> **Kotlin Source of Truth (pure Kotlin, zero Android imports):** [`core/src/main/kotlin/com/omnimesh/core/transport/TransportContract.kt`](../core/src/main/kotlin/com/omnimesh/core/transport/TransportContract.kt)
 > **Scope:** Covers the `Transport` contract (one of the five frozen contracts required at the Phase 0 gate) and the shared Transport Conformance Test Suite exercised by **Fake** (`simulator/`), **BLE** (`transports/ble-mesh/`), and **Nostr** (`transports/internet-nostr/`).
 
 ---
@@ -64,11 +65,27 @@ enum class LatencyClass { FAST, MEDIUM, SLOW, DELAYED }
 enum class ImpactLevel { LOW, MEDIUM, HIGH }
 enum class PrivacyExposure { LOCAL_PROXIMITY, INTERNET_METADATA }
 
+/**
+ * Non-fatal reason explaining why `isAvailable` is currently false.
+ * Incorporates Person B's AB0.1 review note for Android 12–16 BLE permission and radio states.
+ */
+enum class TransportUnavailabilityReason {
+    NONE,
+    STOPPED,
+    PERMISSION_MISSING,
+    RADIO_DISABLED,
+    NO_PEERS,
+    NO_NETWORK,
+    INTERNET_DISABLED,
+    ERROR,
+}
+
 data class TransportCost(
     val latencyClass: LatencyClass,
     val batteryImpact: ImpactLevel,
     val privacyExposure: PrivacyExposure,
     val metered: Boolean,
+    val isOneWay: Boolean = false,
 )
 
 /**
@@ -117,6 +134,12 @@ interface Transport {
      * (e.g., Bluetooth enabled + permissions granted, or >= 1 Nostr relay connected).
      */
     val isAvailable: StateFlow<Boolean>
+
+    /**
+     * Non-fatal explanation whenever `isAvailable == false` (e.g., PERMISSION_MISSING,
+     * RADIO_DISABLED, INTERNET_DISABLED) so adapters degrade safely without crashing callers.
+     */
+    val unavailabilityReason: StateFlow<TransportUnavailabilityReason>
 
     /**
      * Currently reachable transport-scoped peers.
@@ -221,9 +244,11 @@ interface NostrTransportControl : Transport {
    - Each `InboundFrame.bytes` MUST be an isolated `ByteArray` owned by the receiver.
 4. **Zero I/O when stopped:**
    - While `state` is `STOPPED` or `STOPPING`, no radio advertisement, BLE scan, GATT write, DNS query, or WebSocket frame may be initiated.
-5. **BLE-specific contract note (for Person B B0.1/B1.2):**
-   - If a connected BLE peer negotiates an ATT MTU smaller than `maxPayloadBytes() + 3`, the BLE adapter either handles link-layer frame segmentation internally before emitting complete OmniMesh wire frames on `inboundFrames`, OR **AB0.1** adjusts `CANONICAL_FRAG_PAYLOAD_BYTES` so every OmniMesh frame fits inside one GATT write.
-   - BLE peer IDs MUST use rotating ephemeral session tokens (never expose stable device identity in BLE advertisements).
+5. **BLE-specific contract notes (aligned with Person B `B0.1` / `AB0.1` notes):**
+   - **Mandatory `ScanFilter`:** Android 8.1+ stops unfiltered BLE scans when the screen turns off. The BLE adapter MUST advertise a fixed OmniMesh Service UUID so peer scanners attach a hardware `ScanFilter`.
+   - **Non-fatal permission/radio handling:** On Android 14+ (`API 34+`), missing `BLUETOOTH_SCAN`/`CONNECT`/`ADVERTISE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, or Bluetooth radio off MUST transition `isAvailable = false` with `unavailabilityReason = PERMISSION_MISSING` or `RADIO_DISABLED` rather than throwing unhandled `SecurityException`s.
+   - **MTU & framing:** If a connected BLE peer negotiates an ATT MTU smaller than `maxPayloadBytes() + 3`, the BLE adapter either handles link-layer frame segmentation internally before emitting complete OmniMesh wire frames on `inboundFrames`, OR **AB0.1** adjusts `CANONICAL_FRAG_PAYLOAD_BYTES` (e.g., `200` B / `232` B frame) once **B0.1** physical device results are recorded.
+   - **Ephemeral peer tokens:** BLE peer IDs MUST use rotating ephemeral session tokens (never expose stable device identity in BLE advertisements).
 
 ---
 

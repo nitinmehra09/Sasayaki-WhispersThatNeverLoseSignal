@@ -400,11 +400,13 @@ Relays cannot decrypt `InnerMessage.expires_at_ms`. OmniMesh resolves bounded re
      - Base delay: `5 s`, multiplier: `2x`, cap: `15 min` (`900 s`), uniform jitter: `±25%`.
      - Reset attempt backoff to `5 s` when a new peer/transport availability event occurs (throttled to at most once per `2 s` per queue item).
 - **Termination:** Stop retrying when `DELIVERED_CONFIRMED` is received OR `local_now_ms > expires_at_ms` (transition to `EXPIRED`).
-- **Delivery states surfaced to UI:**
-  - `QUEUED` — persisted locally, awaiting an eligible available transport (show *"Waiting: internet mode is off"* when no local peer is connected and internet mode is off).
-  - `SENT_ON_TRANSPORT` / `SENT_UNCONFIRMED` — all fragments sent on at least one transport, awaiting a verified `DELIVERY_RECEIPT`.
-  - `DELIVERED_CONFIRMED` — recipient-signed `DELIVERY_RECEIPT` verified for this `msg_id`.
-  - `EXPIRED` — message expired before confirmed delivery.
+- **Delivery states surfaced to UI (aligned with `MessagingService.DeliveryState`):**
+  - `QUEUED` — persisted locally; eligible local or opted-in routes exist or are discovering, no full send completed yet.
+  - `WAITING_INTERNET_OFF` — persisted locally while `InternetMode == OFF` and zero eligible local peers are currently connected (UI renders *"Waiting: internet mode is off"*; transitions back to `QUEUED` immediately when a local peer connects or Internet Mode turns on).
+  - `SENT` — all fragments have been transmitted at least once on a specified transport, awaiting a verified `DELIVERY_RECEIPT`.
+  - `SENT_UNCONFIRMED` — transitions from `SENT` when either (a) the transport is one-way (`TransportCost.isOneWay == true`, e.g., Phase 2 Sneakernet / Phase 6 radio), or (b) `RECEIPT_WAIT_UNCONFIRMED_MS` (`60,000` ms / 60 s) elapse after transmission without receiving a verified `DELIVERY_RECEIPT` (background retries continue until `expires_at_ms` or `DELIVERED_CONFIRMED`).
+  - `DELIVERED_CONFIRMED` — sticky terminal state reached **only** after verifying a recipient-signed, sender-encrypted `DELIVERY_RECEIPT` for this `msg_id`.
+  - `EXPIRED` — message expiry elapsed before confirmed delivery.
 
 ### 7.4 Signed Delivery Receipts
 - Upon verifying and persisting a `DIRECT_MESSAGE` from a **known (non-blocked, non-request)** contact, the recipient creates a `DELIVERY_RECEIPT` (`msg_type = 0x02`) with a fresh `msg_id`, `acked_msg_id = original.msg_id`, `received_at_ms = now`, and `expires_at_ms = min(now + 24h, original.expires_at_ms + 6h)` (at least 6h window for receipt return).

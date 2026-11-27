@@ -1,6 +1,10 @@
 # OmniMesh Storage and KeyStore Contract (Phase 0 Draft — v0.1)
 
-> **Status:** Draft by Person A (**A0.2**) — pending joint review (**AB0.1**) and dual approval (**AB0.2**).
+> **Status:** Draft by Person A (**A0.2**), aligned during **AB0.1** with Person B's `MessagingService` contract — pending dual approval (**AB0.2**).
+> **Kotlin Sources of Truth (pure Kotlin, zero Android imports):**
+> - [`core/src/main/kotlin/com/omnimesh/core/store/StorageModels.kt`](../core/src/main/kotlin/com/omnimesh/core/store/StorageModels.kt)
+> - [`core/src/main/kotlin/com/omnimesh/core/store/StorageContracts.kt`](../core/src/main/kotlin/com/omnimesh/core/store/StorageContracts.kt)
+> - [`core/src/main/kotlin/com/omnimesh/core/crypto/KeyStoreContract.kt`](../core/src/main/kotlin/com/omnimesh/core/crypto/KeyStoreContract.kt)
 > **Ownership:** Person A owns both the pure-Kotlin core contracts (`core/store/`, `core/crypto/`) and the Android Room/SQLCipher + Android Keystore implementations (`app-android/`). Person B wires the implementations into the Android app shell via `MessagingService` (defined in **B0.2**).
 > **Scope:** Covers two of the five frozen Phase 0 contracts: **Storage interfaces** (`MessageStore`, `QueueStore`, `SeenCache`, `ContactStore`, plus persisted `SettingsStore`) and **`KeyStore`**, along with the verified Android/JVM library compatibility report.
 
