@@ -24,11 +24,28 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses and ensure API 36
+        shell: bash
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          set -o pipefail
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Verify Phase 0 golden vectors
+        shell: bash
+        run: |
+          if python3 -c "import cryptography" 2>/dev/null; then
+            python3 docs/vectors/verify_vectors.py
+          else
+            python3 -m venv /tmp/om-vectors-venv
+            /tmp/om-vectors-venv/bin/pip install --quiet cryptography
+            /tmp/om-vectors-venv/bin/python docs/vectors/verify_vectors.py
+          fi
 
       - name: Run full lint, detekt, and tests before packaging
         run: >
