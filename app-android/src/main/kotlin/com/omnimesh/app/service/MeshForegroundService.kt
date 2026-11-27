@@ -114,7 +114,7 @@ public class MeshForegroundService : Service() {
         public const val ACTION_START: String = "com.omnimesh.app.service.ACTION_START"
         public const val ACTION_STOP: String = "com.omnimesh.app.service.ACTION_STOP"
         public const val ACTION_DISABLE_INTERNET: String = "com.omnimesh.app.service.ACTION_DISABLE_INTERNET"
-        private const val MAINTENANCE_TICK_MS: Long = 30_000L
+        private const val MAINTENANCE_TICK_MS: Long = 10_000L
         private const val INTERNET_ALERT_RED_ARGB: Int = 0xFFB91C1C.toInt()
 
         public fun start(context: Context) {

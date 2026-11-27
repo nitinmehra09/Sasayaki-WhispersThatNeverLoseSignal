@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 public enum class BleEngineState {
@@ -89,6 +90,8 @@ public interface BleRadioBridge {
 
     public fun stopRadio()
 
+    public fun refreshDiscoveryIfIdle() {}
+
     public suspend fun writeChunk(
         peerToken: String,
         chunkBytes: ByteArray,
@@ -141,6 +144,7 @@ public class BleRawFrameEngine(
     private val wallClockMs: () -> Long = System::currentTimeMillis,
 ) {
     private val lifecycleMutex = Mutex()
+    private val peerSendMutexes = ConcurrentHashMap<String, Mutex>()
     private val linkFrameCounter = AtomicInteger(1)
 
     @Volatile
@@ -249,6 +253,8 @@ public class BleRawFrameEngine(
             val degraded = !permissionsGrantedFlag || !radioEnabledFlag
             if (_state.value == BleEngineState.RUNNING && degraded) {
                 attemptStartRadioLocked()
+            } else if (_state.value == BleEngineState.RUNNING && _connectedPeers.value.isEmpty()) {
+                radioBridge.refreshDiscoveryIfIdle()
             }
         }
     }
@@ -343,17 +349,20 @@ public class BleRawFrameEngine(
         target: String,
         frame: ByteArray,
     ): Boolean {
-        val mtu = peerRegistry.negotiatedMtuFor(target)
-        val linkFrameId = linkFrameCounter.getAndIncrement() and 0xFFFF
-        val chunks = BleLinkFrameCodec.segment(linkFrameId, frame, mtu)
-        var allWritten = true
-        for (chunk in chunks) {
-            if (_state.value != BleEngineState.RUNNING || !radioBridge.writeChunk(target, chunk)) {
-                allWritten = false
-                break
+        val mutex = peerSendMutexes.computeIfAbsent(target) { Mutex() }
+        return mutex.withLock {
+            val mtu = peerRegistry.negotiatedMtuFor(target)
+            val linkFrameId = linkFrameCounter.getAndIncrement() and 0xFFFF
+            val chunks = BleLinkFrameCodec.segment(linkFrameId, frame, mtu)
+            var allWritten = true
+            for (chunk in chunks) {
+                if (_state.value != BleEngineState.RUNNING || !radioBridge.writeChunk(target, chunk)) {
+                    allWritten = false
+                    break
+                }
             }
+            allWritten
         }
-        return allWritten
     }
 
     private fun syncAvailability() {

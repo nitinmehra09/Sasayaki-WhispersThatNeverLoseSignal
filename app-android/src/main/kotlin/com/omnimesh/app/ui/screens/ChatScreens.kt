@@ -212,7 +212,12 @@ private fun MessageBubbleCard(
     val statusLabel = deliveryStateLabel(message.deliveryState)
     val canRetry =
         isOutbound &&
-            (message.deliveryState is DeliveryState.Queued || message.deliveryState is DeliveryState.WaitingInternetOff)
+            (
+                message.deliveryState is DeliveryState.Queued ||
+                    message.deliveryState is DeliveryState.WaitingInternetOff ||
+                    message.deliveryState is DeliveryState.Sent ||
+                    message.deliveryState is DeliveryState.SentUnconfirmed
+            )
 
     Card(
         modifier = Modifier.fillMaxWidth(),
