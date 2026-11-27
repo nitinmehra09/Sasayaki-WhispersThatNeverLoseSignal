@@ -1,0 +1,402 @@
+package com.omnimesh.app.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.omnimesh.app.fake.FakeMessagingService
+import com.omnimesh.app.spike.BleSpikeScreen
+import com.omnimesh.app.ui.components.BridgeOptInDisclosureDialog
+import com.omnimesh.app.ui.components.InternetFirstUseDisclosureDialog
+import com.omnimesh.app.ui.components.OmniMeshTopBar
+import com.omnimesh.app.ui.components.PanicWipeCountdownDialog
+import com.omnimesh.app.ui.components.TransportStatusBanner
+import com.omnimesh.app.ui.components.WipedStateScreen
+import com.omnimesh.app.ui.screens.ChatListScreen
+import com.omnimesh.app.ui.screens.ChatThreadScreen
+import com.omnimesh.app.ui.screens.ContactsScreen
+import com.omnimesh.app.ui.screens.SettingsScreen
+import com.omnimesh.app.ui.theme.OmniMeshTheme
+import com.omnimesh.core.service.ContactRecord
+import com.omnimesh.core.service.ConversationSummary
+import com.omnimesh.core.service.DisclosureType
+import com.omnimesh.core.service.IdentitySummary
+import com.omnimesh.core.service.InternetConsentState
+import com.omnimesh.core.service.InternetMode
+import com.omnimesh.core.service.MeshStatus
+import com.omnimesh.core.service.MessagingService
+import com.omnimesh.core.service.ServiceError
+import com.omnimesh.core.service.ServiceResult
+import com.omnimesh.core.service.WipeState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+private enum class MainTab(
+    val label: String,
+) {
+    CHATS("Chats"),
+    CONTACTS("Contacts"),
+    SETTINGS("Settings"),
+}
+
+private data class OmniMeshUiSnapshot(
+    val localIdentity: IdentitySummary?,
+    val conversations: List<ConversationSummary>,
+    val contacts: List<ContactRecord>,
+    val messageRequests: List<ContactRecord>,
+    val meshStatus: MeshStatus,
+    val internetConsent: InternetConsentState,
+    val wipeState: WipeState,
+)
+
+@Composable
+public fun OmniMeshApp(
+    service: MessagingService,
+    fakeService: FakeMessagingService? = service as? FakeMessagingService,
+) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snapshot = collectServiceSnapshot(service)
+
+    var selectedTab by rememberSaveable { mutableStateOf(MainTab.CHATS) }
+    var activeChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showBleSpike by rememberSaveable { mutableStateOf(false) }
+    var showWipeCountdown by rememberSaveable { mutableStateOf(false) }
+    var pendingInternetRequest by remember { mutableStateOf<Pair<InternetMode, Long?>?>(null) }
+    var activeDisclosure by remember { mutableStateOf<DisclosureType?>(null) }
+    var previousInternetActive by remember { mutableStateOf<Boolean?>(null) }
+
+    LaunchedEffect(service) { service.start() }
+    LaunchedEffect(snapshot.internetConsent.isInternetActive) {
+        val prev = previousInternetActive
+        if (prev != null && prev != snapshot.internetConsent.isInternetActive) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        previousInternetActive = snapshot.internetConsent.isInternetActive
+    }
+
+    val requestModeChange: (InternetMode, Long?, Boolean, Boolean) -> Unit = { mode, autoOffMs, ackFirst, ackBridge ->
+        scope.launch {
+            val result = service.setInternetMode(mode, ackFirst, ackBridge, autoOffMs)
+            if (result is ServiceResult.Failure) {
+                if (result.error is ServiceError.DisclosureRequired) {
+                    pendingInternetRequest = mode to autoOffMs
+                    activeDisclosure = (result.error as ServiceError.DisclosureRequired).disclosureType
+                } else {
+                    snackbarHostState.showSnackbar(formatServiceError(result.error))
+                }
+            }
+        }
+    }
+
+    OmniMeshTheme(isInternetMode = snapshot.internetConsent.isInternetActive) {
+        when {
+            showBleSpike -> BleSpikeScreen(onBack = { showBleSpike = false })
+            snapshot.wipeState == WipeState.Completed ->
+                WipedStateScreen(onStartFresh = { scope.launch { service.start() } })
+            else ->
+                OmniMeshMainScaffold(
+                    service = service,
+                    fakeService = fakeService,
+                    snapshot = snapshot,
+                    selectedTab = selectedTab,
+                    activeChatId = activeChatId,
+                    snackbarHostState = snackbarHostState,
+                    scope = scope,
+                    onSelectTab = { selectedTab = it },
+                    onOpenChat = { activeChatId = it },
+                    onRequestModeChange = { mode, duration -> requestModeChange(mode, duration, false, false) },
+                    onTriggerWipe = { showWipeCountdown = true },
+                    onOpenBleSpike = { showBleSpike = true },
+                )
+        }
+        OmniMeshModalDialogs(
+            showWipeCountdown = showWipeCountdown,
+            activeDisclosure = activeDisclosure,
+            pendingInternetRequest = pendingInternetRequest,
+            onCancelWipe = { showWipeCountdown = false },
+            onConfirmWipe = {
+                showWipeCountdown = false
+                activeChatId = null
+                scope.launch { service.requestPanicWipe() }
+            },
+            onAcceptFirstUse = { mode, duration ->
+                activeDisclosure = null
+                requestModeChange(mode, duration, true, false)
+            },
+            onAcceptBridge = { mode, duration ->
+                activeDisclosure = null
+                requestModeChange(mode, duration, true, true)
+            },
+            onDismissDisclosure = {
+                activeDisclosure = null
+                pendingInternetRequest = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun collectServiceSnapshot(service: MessagingService): OmniMeshUiSnapshot {
+    val localIdentity by service.localIdentity.collectAsStateWithLifecycle()
+    val conversations by service.conversations.collectAsStateWithLifecycle()
+    val contacts by service.contacts.collectAsStateWithLifecycle()
+    val messageRequests by service.messageRequests.collectAsStateWithLifecycle()
+    val meshStatus by service.meshStatus.collectAsStateWithLifecycle()
+    val internetConsent by service.internetConsent.collectAsStateWithLifecycle()
+    val wipeState by service.wipeState.collectAsStateWithLifecycle()
+    return OmniMeshUiSnapshot(
+        localIdentity = localIdentity,
+        conversations = conversations,
+        contacts = contacts,
+        messageRequests = messageRequests,
+        meshStatus = meshStatus,
+        internetConsent = internetConsent,
+        wipeState = wipeState,
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun OmniMeshMainScaffold(
+    service: MessagingService,
+    fakeService: FakeMessagingService?,
+    snapshot: OmniMeshUiSnapshot,
+    selectedTab: MainTab,
+    activeChatId: String?,
+    snackbarHostState: SnackbarHostState,
+    scope: CoroutineScope,
+    onSelectTab: (MainTab) -> Unit,
+    onOpenChat: (String?) -> Unit,
+    onRequestModeChange: (InternetMode, Long?) -> Unit,
+    onTriggerWipe: () -> Unit,
+    onOpenBleSpike: () -> Unit,
+) {
+    val openContact = activeChatId?.let { id -> snapshot.contacts.firstOrNull { it.id.value == id } }
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            Column {
+                OmniMeshTopBar(
+                    isInternetMode = snapshot.internetConsent.isInternetActive,
+                    title = openContact?.displayName ?: "OmniMesh",
+                    navigationAction =
+                        openContact?.let {
+                            {
+                                TextButton(
+                                    onClick = { onOpenChat(null) },
+                                ) { Text("Back") }
+                            }
+                        },
+                    onTripleTapLogo = onTriggerWipe,
+                )
+                TransportStatusBanner(
+                    consent = snapshot.internetConsent,
+                    meshStatus = snapshot.meshStatus,
+                    onQuickToggleInternet = { onRequestModeChange(InternetMode.OWN_MESSAGES, null) },
+                    onDisableInternet = { scope.launch { service.disableInternetImmediately() } },
+                )
+            }
+        },
+        bottomBar = {
+            if (openContact == null) {
+                NavigationBar {
+                    MainTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = selectedTab == tab,
+                            onClick = { onSelectTab(tab) },
+                            icon = { Text(tab.label.take(1)) },
+                            label = { Text(tab.label) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            if (openContact != null) {
+                ActiveChatRoute(
+                    service = service,
+                    fakeService = fakeService,
+                    contact = openContact,
+                    blePeerCount = snapshot.meshStatus.blePeerCount,
+                    snackbarHostState = snackbarHostState,
+                    scope = scope,
+                )
+            } else {
+                TabContentRoute(
+                    service = service,
+                    fakeService = fakeService,
+                    snapshot = snapshot,
+                    selectedTab = selectedTab,
+                    snackbarHostState = snackbarHostState,
+                    scope = scope,
+                    onSelectTab = onSelectTab,
+                    onOpenChat = onOpenChat,
+                    onRequestModeChange = onRequestModeChange,
+                    onOpenBleSpike = onOpenBleSpike,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveChatRoute(
+    service: MessagingService,
+    fakeService: FakeMessagingService?,
+    contact: ContactRecord,
+    blePeerCount: Int,
+    snackbarHostState: SnackbarHostState,
+    scope: CoroutineScope,
+) {
+    val messages by service.observeMessages(contact.id).collectAsStateWithLifecycle(initialValue = emptyList())
+    ChatThreadScreen(
+        contact = contact,
+        messages = messages,
+        isFakeService = fakeService != null,
+        blePeerCount = blePeerCount,
+        onSendMessage = { body ->
+            scope.launch { showErrorIfFailed(service.sendMessage(contact.id, body), snackbarHostState) }
+        },
+        onRetryMessage = { id -> scope.launch { service.retryMessage(id) } },
+        onSimulateState = { id, state -> scope.launch { fakeService?.simulateAdvanceDeliveryState(id, state) } },
+        onSimulateBlePeers = { count -> scope.launch { fakeService?.simulateBlePeerCount(count) } },
+        onAcknowledgeKeyChange = { accept -> scope.launch { service.acknowledgeKeyChange(contact.id, accept) } },
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun TabContentRoute(
+    service: MessagingService,
+    fakeService: FakeMessagingService?,
+    snapshot: OmniMeshUiSnapshot,
+    selectedTab: MainTab,
+    snackbarHostState: SnackbarHostState,
+    scope: CoroutineScope,
+    onSelectTab: (MainTab) -> Unit,
+    onOpenChat: (String?) -> Unit,
+    onRequestModeChange: (InternetMode, Long?) -> Unit,
+    onOpenBleSpike: () -> Unit,
+) {
+    when (selectedTab) {
+        MainTab.CHATS ->
+            ChatListScreen(
+                conversations = snapshot.conversations,
+                requestCount = snapshot.messageRequests.size,
+                onOpenConversation = { id ->
+                    onOpenChat(id.value)
+                    scope.launch { service.markConversationRead(id) }
+                },
+                onOpenContacts = { onSelectTab(MainTab.CONTACTS) },
+            )
+        MainTab.CONTACTS ->
+            ContactsScreen(
+                localIdentity = snapshot.localIdentity,
+                contacts = snapshot.contacts,
+                messageRequests = snapshot.messageRequests,
+                isFakeService = fakeService != null,
+                onUpdateDisplayName = { name ->
+                    scope.launch { showErrorIfFailed(service.setDisplayName(name), snackbarHostState) }
+                },
+                onImportContactCard = { uri ->
+                    scope.launch { showErrorIfFailed(service.importContactCard(uri), snackbarHostState) }
+                },
+                onVerifyContact = { id, fp ->
+                    scope.launch { showErrorIfFailed(service.markContactVerified(id, fp), snackbarHostState) }
+                },
+                onAcceptRequest = { id -> scope.launch { service.acceptMessageRequest(id) } },
+                onBlockContact = { id -> scope.launch { service.blockContact(id) } },
+                onUnblockContact = { id -> scope.launch { service.unblockContact(id) } },
+                onSimulateRequest = {
+                    scope.launch {
+                        fakeService?.simulateIncomingRequest("Nearby Relay User", "Hello from offline BLE neighbor!")
+                    }
+                },
+                onSimulateKeyChange = { id -> scope.launch { fakeService?.simulateContactKeyChange(id) } },
+            )
+        MainTab.SETTINGS ->
+            SettingsScreen(
+                consent = snapshot.internetConsent,
+                onSelectInternetMode = onRequestModeChange,
+                onUpdateRelays = { relays ->
+                    scope.launch { showErrorIfFailed(service.updateNostrRelays(relays), snackbarHostState) }
+                },
+                onOpenBleSpike = onOpenBleSpike,
+            )
+    }
+}
+
+@Composable
+private fun OmniMeshModalDialogs(
+    showWipeCountdown: Boolean,
+    activeDisclosure: DisclosureType?,
+    pendingInternetRequest: Pair<InternetMode, Long?>?,
+    onCancelWipe: () -> Unit,
+    onConfirmWipe: () -> Unit,
+    onAcceptFirstUse: (InternetMode, Long?) -> Unit,
+    onAcceptBridge: (InternetMode, Long?) -> Unit,
+    onDismissDisclosure: () -> Unit,
+) {
+    if (showWipeCountdown) {
+        PanicWipeCountdownDialog(onCancel = onCancelWipe, onCountdownFinished = onConfirmWipe)
+    }
+    when (activeDisclosure) {
+        DisclosureType.INTERNET_FIRST_USE ->
+            InternetFirstUseDisclosureDialog(
+                onAccept = { pendingInternetRequest?.let { (mode, dur) -> onAcceptFirstUse(mode, dur) } },
+                onDismiss = onDismissDisclosure,
+            )
+        DisclosureType.BRIDGE_OPT_IN ->
+            BridgeOptInDisclosureDialog(
+                onAccept = { pendingInternetRequest?.let { (mode, dur) -> onAcceptBridge(mode, dur) } },
+                onDismiss = onDismissDisclosure,
+            )
+        null -> Unit
+    }
+}
+
+private suspend fun showErrorIfFailed(
+    result: ServiceResult<*>,
+    snackbarHostState: SnackbarHostState,
+) {
+    if (result is ServiceResult.Failure) {
+        snackbarHostState.showSnackbar(formatServiceError(result.error))
+    }
+}
+
+private fun formatServiceError(error: ServiceError): String =
+    when (error) {
+        is ServiceError.InvalidInput -> error.reason
+        is ServiceError.ContactNotFound -> "Contact not found"
+        is ServiceError.ContactBlocked -> "Contact is blocked"
+        is ServiceError.FingerprintMismatch -> "Fingerprint does not match"
+        is ServiceError.MessageNotFound -> "Message not found"
+        is ServiceError.MessageTooLarge -> "Message too large (${error.actualBytes}/${error.maxBytes} bytes)"
+        is ServiceError.DisclosureRequired -> "Disclosure required"
+        is ServiceError.InvalidRelayUrl -> "Invalid relay URL: ${error.relayUrl}"
+        ServiceError.ServiceWiped -> "Device wiped — start fresh"
+        is ServiceError.StorageFailure -> error.reason
+        is ServiceError.Unexpected -> error.reason
+    }

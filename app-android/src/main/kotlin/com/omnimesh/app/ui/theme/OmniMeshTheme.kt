@@ -1,11 +1,20 @@
 package com.omnimesh.app.ui.theme
 
+import android.app.Activity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 private val NormalLightColorScheme =
     lightColorScheme(
@@ -21,6 +30,8 @@ private val NormalLightColorScheme =
         onSurface = Color(0xFF0F172A),
         surfaceVariant = Color(0xFFE2E8F0),
         onSurfaceVariant = Color(0xFF334155),
+        error = Color(0xFFB91C1C),
+        onError = Color(0xFFFFFFFF),
     )
 
 private val NormalDarkColorScheme =
@@ -37,6 +48,8 @@ private val NormalDarkColorScheme =
         onSurface = Color(0xFFF1F5F9),
         surfaceVariant = Color(0xFF1E293B),
         onSurfaceVariant = Color(0xFFCBD5E1),
+        error = Color(0xFFF87171),
+        onError = Color(0xFF450A0A),
     )
 
 /**
@@ -56,6 +69,8 @@ private val InternetAlertLightColorScheme =
         onSurface = Color(0xFF450A0A),
         surfaceVariant = Color(0xFFFECACA),
         onSurfaceVariant = Color(0xFF7F1D1D),
+        error = Color(0xFF7F1D1D),
+        onError = Color(0xFFFFFFFF),
     )
 
 private val InternetAlertDarkColorScheme =
@@ -72,6 +87,8 @@ private val InternetAlertDarkColorScheme =
         onSurface = Color(0xFFFEF2F2),
         surfaceVariant = Color(0xFF5C1111),
         onSurfaceVariant = Color(0xFFFECACA),
+        error = Color(0xFFFECACA),
+        onError = Color(0xFF450A0A),
     )
 
 @Composable
@@ -80,16 +97,58 @@ public fun OmniMeshTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val colorScheme =
+    val targetScheme =
         when {
             isInternetMode && darkTheme -> InternetAlertDarkColorScheme
             isInternetMode -> InternetAlertLightColorScheme
             darkTheme -> NormalDarkColorScheme
             else -> NormalLightColorScheme
         }
+    val animatedScheme = animateColorScheme(targetScheme)
+    val statusBarColor = if (isInternetMode) Color(0xFFB91C1C) else animatedScheme.surface
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            @Suppress("DEPRECATION")
+            window.statusBarColor = statusBarColor.toArgb()
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars =
+                !isInternetMode &&
+                !darkTheme
+        }
+    }
 
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = animatedScheme,
         content = content,
+    )
+}
+
+@Composable
+private fun animateColorScheme(target: ColorScheme): ColorScheme {
+    val spec = tween<Color>(durationMillis = 250)
+    val primary by animateColorAsState(target.primary, spec, label = "primary")
+    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "onPrimary")
+    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "primaryContainer")
+    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "onPrimaryContainer")
+    val background by animateColorAsState(target.background, spec, label = "background")
+    val onBackground by animateColorAsState(target.onBackground, spec, label = "onBackground")
+    val surface by animateColorAsState(target.surface, spec, label = "surface")
+    val onSurface by animateColorAsState(target.onSurface, spec, label = "onSurface")
+    val surfaceVariant by animateColorAsState(target.surfaceVariant, spec, label = "surfaceVariant")
+    val onSurfaceVariant by animateColorAsState(target.onSurfaceVariant, spec, label = "onSurfaceVariant")
+
+    return target.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        background = background,
+        onBackground = onBackground,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceVariant,
+        onSurfaceVariant = onSurfaceVariant,
     )
 }

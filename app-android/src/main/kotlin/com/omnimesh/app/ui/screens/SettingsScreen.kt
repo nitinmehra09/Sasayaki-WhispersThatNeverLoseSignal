@@ -1,0 +1,214 @@
+package com.omnimesh.app.ui.screens
+
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.omnimesh.app.service.MeshForegroundService
+import com.omnimesh.app.service.OmniMeshPermissions
+import com.omnimesh.core.service.InternetConsentState
+import com.omnimesh.core.service.InternetMode
+
+@Composable
+public fun SettingsScreen(
+    consent: InternetConsentState,
+    onSelectInternetMode: (InternetMode, Long?) -> Unit,
+    onUpdateRelays: (List<String>) -> Unit,
+    onOpenBleSpike: () -> Unit,
+) {
+    val context = LocalContext.current
+    var missingPermissions by remember { mutableStateOf(OmniMeshPermissions.missingMeshPermissions(context)) }
+    var newRelayDraft by rememberSaveable { mutableStateOf("") }
+    var autoOffOneHour by rememberSaveable { mutableStateOf(false) }
+
+    val permissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            missingPermissions = OmniMeshPermissions.missingMeshPermissions(context)
+        }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            InternetModeSettingsCard(
+                consent = consent,
+                autoOffOneHour = autoOffOneHour,
+                onToggleAutoOff = { autoOffOneHour = it },
+                onSelectMode = { mode ->
+                    val duration = if (autoOffOneHour && mode != InternetMode.OFF) ONE_HOUR_MS else null
+                    onSelectInternetMode(mode, duration)
+                },
+            )
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Nostr Relay List (Editable)", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Sockets stay closed while Internet Mode is OFF.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = newRelayDraft,
+                            onValueChange = { newRelayDraft = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("wss://relay.example") },
+                            singleLine = true,
+                        )
+                        Button(
+                            onClick = {
+                                onUpdateRelays(consent.configuredRelays + newRelayDraft.trim())
+                                newRelayDraft = ""
+                            },
+                            enabled = newRelayDraft.isNotBlank(),
+                        ) {
+                            Text("Add")
+                        }
+                    }
+                }
+            }
+        }
+
+        items(consent.configuredRelays, key = { it }) { relayUrl ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(relayUrl, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onUpdateRelays(consent.configuredRelays - relayUrl) }) {
+                        Text("Remove")
+                    }
+                }
+            }
+        }
+
+        item {
+            HorizontalDivider()
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Android Mesh Service & BLE Diagnostics", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "API ${Build.VERSION.SDK_INT} • Missing permissions: ${missingPermissions.size}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (missingPermissions.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    val req = OmniMeshPermissions.requiredMeshPermissions(Build.VERSION.SDK_INT)
+                                    permissionLauncher.launch(req.toTypedArray())
+                                },
+                            ) {
+                                Text("Grant Permissions")
+                            }
+                        }
+                        OutlinedButton(onClick = { MeshForegroundService.start(context) }) {
+                            Text("Start Service")
+                        }
+                        OutlinedButton(onClick = { MeshForegroundService.stop(context) }) {
+                            Text("Stop")
+                        }
+                    }
+                    OutlinedButton(onClick = onOpenBleSpike, modifier = Modifier.fillMaxWidth()) {
+                        Text("Open BLE Feasibility Spike (B0.1)")
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "Panic Wipe: triple-tap the \"OmniMesh\" title in the top bar for a cancellable 3s wipe.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun InternetModeSettingsCard(
+    consent: InternetConsentState,
+    autoOffOneHour: Boolean,
+    onToggleAutoOff: (Boolean) -> Unit,
+    onSelectMode: (InternetMode) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Global Internet Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            InternetModeOptionRow(
+                selected = consent.mode == InternetMode.OFF,
+                title = "Offline only (default)",
+                subtitle = "Internet sockets closed. Local BLE routes only.",
+                onClick = { onSelectMode(InternetMode.OFF) },
+            )
+            InternetModeOptionRow(
+                selected = consent.mode == InternetMode.OWN_MESSAGES,
+                title = "Internet: send my messages",
+                subtitle = "Sends own messages and receives messages addressed to you.",
+                onClick = { onSelectMode(InternetMode.OWN_MESSAGES) },
+            )
+            InternetModeOptionRow(
+                selected = consent.mode == InternetMode.BRIDGE,
+                title = "Internet: act as a bridge",
+                subtitle = "Also relays other people's encrypted traffic (rate & battery capped).",
+                onClick = { onSelectMode(InternetMode.BRIDGE) },
+            )
+            OutlinedButton(onClick = { onToggleAutoOff(!autoOffOneHour) }) {
+                Text(if (autoOffOneHour) "Auto-off timer: 1 hour (ON)" else "Auto-off timer: Disabled")
+            }
+        }
+    }
+}
+
+@Composable
+private fun InternetModeOptionRow(
+    selected: Boolean,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Column(modifier = Modifier.padding(start = 6.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private const val ONE_HOUR_MS: Long = 3_600_000L
