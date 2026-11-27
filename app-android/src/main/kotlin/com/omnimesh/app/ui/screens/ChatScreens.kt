@@ -347,8 +347,8 @@ private fun KeyChangeWarningBanner(
 
 public fun deliveryStateLabel(state: DeliveryState): String =
     when (state) {
-        DeliveryState.Queued -> "Queued"
-        DeliveryState.WaitingInternetOff -> "Waiting: internet mode is off"
+        DeliveryState.Queued -> "Queued — sending when peer connects"
+        DeliveryState.WaitingInternetOff -> "Queued — waiting for nearby BLE peer (or turn on Internet)"
         is DeliveryState.Sent -> "Sent via ${transportDisplayName(state.transport)}"
         is DeliveryState.SentUnconfirmed -> "Sent, unconfirmed (${transportDisplayName(state.transport)})"
         is DeliveryState.Delivered -> "Delivered (confirmed via ${transportDisplayName(state.transport)})"

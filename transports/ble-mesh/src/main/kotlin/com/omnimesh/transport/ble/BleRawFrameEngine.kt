@@ -236,28 +236,45 @@ public class BleRawFrameEngine(
                 return
             }
             _state.value = BleEngineState.STARTING
-            val advId = peerRegistry.currentAdvertisingId(monotonicClockMs())
-            when (radioBridge.startRadio(advId, radioListener)) {
-                BleRadioStartResult.Started -> {
-                    radioEnabledFlag = true
-                    permissionsGrantedFlag = true
-                    _state.value = BleEngineState.RUNNING
-                }
-                BleRadioStartResult.PermissionMissing -> {
-                    permissionsGrantedFlag = false
-                    _state.value = BleEngineState.RUNNING
-                }
-                BleRadioStartResult.RadioDisabled -> {
-                    permissionsGrantedFlag = true
-                    radioEnabledFlag = false
-                    _state.value = BleEngineState.RUNNING
-                }
-                is BleRadioStartResult.Failed -> {
-                    _state.value = BleEngineState.ERROR
-                }
-            }
-            syncAvailability()
+            attemptStartRadioLocked()
         }
+    }
+
+    /**
+     * Re-attempts starting the underlying BLE radio when the engine is already running but was
+     * previously degraded due to missing runtime permissions or disabled Bluetooth.
+     */
+    public suspend fun refreshRadioIfNeeded() {
+        lifecycleMutex.withLock {
+            val degraded = !permissionsGrantedFlag || !radioEnabledFlag
+            if (_state.value == BleEngineState.RUNNING && degraded) {
+                attemptStartRadioLocked()
+            }
+        }
+    }
+
+    private fun attemptStartRadioLocked() {
+        val advId = peerRegistry.currentAdvertisingId(monotonicClockMs())
+        when (radioBridge.startRadio(advId, radioListener)) {
+            BleRadioStartResult.Started -> {
+                radioEnabledFlag = true
+                permissionsGrantedFlag = true
+                _state.value = BleEngineState.RUNNING
+            }
+            BleRadioStartResult.PermissionMissing -> {
+                permissionsGrantedFlag = false
+                _state.value = BleEngineState.RUNNING
+            }
+            BleRadioStartResult.RadioDisabled -> {
+                permissionsGrantedFlag = true
+                radioEnabledFlag = false
+                _state.value = BleEngineState.RUNNING
+            }
+            is BleRadioStartResult.Failed -> {
+                _state.value = BleEngineState.ERROR
+            }
+        }
+        syncAvailability()
     }
 
     public suspend fun stop() {

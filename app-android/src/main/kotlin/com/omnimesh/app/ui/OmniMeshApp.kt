@@ -75,6 +75,8 @@ private data class OmniMeshUiSnapshot(
 public fun OmniMeshApp(
     service: MessagingService,
     fakeService: FakeMessagingService? = service as? FakeMessagingService,
+    missingMeshPermissions: Boolean = false,
+    onRequestMeshPermissions: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -125,10 +127,12 @@ public fun OmniMeshApp(
                     snapshot = snapshot,
                     selectedTab = selectedTab,
                     activeChatId = activeChatId,
+                    missingMeshPermissions = missingMeshPermissions,
                     snackbarHostState = snackbarHostState,
                     scope = scope,
                     onSelectTab = { selectedTab = it },
                     onOpenChat = { activeChatId = it },
+                    onRequestMeshPermissions = onRequestMeshPermissions,
                     onRequestModeChange = { mode, duration -> requestModeChange(mode, duration, false, false) },
                     onTriggerWipe = { showWipeCountdown = true },
                     onOpenBleSpike = { showBleSpike = true },
@@ -192,10 +196,12 @@ private fun OmniMeshMainScaffold(
     snapshot: OmniMeshUiSnapshot,
     selectedTab: MainTab,
     activeChatId: String?,
+    missingMeshPermissions: Boolean,
     snackbarHostState: SnackbarHostState,
     scope: CoroutineScope,
     onSelectTab: (MainTab) -> Unit,
     onOpenChat: (String?) -> Unit,
+    onRequestMeshPermissions: () -> Unit,
     onRequestModeChange: (InternetMode, Long?) -> Unit,
     onTriggerWipe: () -> Unit,
     onOpenBleSpike: () -> Unit,
@@ -222,6 +228,8 @@ private fun OmniMeshMainScaffold(
                 TransportStatusBanner(
                     consent = snapshot.internetConsent,
                     meshStatus = snapshot.meshStatus,
+                    missingMeshPermissions = missingMeshPermissions,
+                    onRequestMeshPermissions = onRequestMeshPermissions,
                     onQuickToggleInternet = { onRequestModeChange(InternetMode.OWN_MESSAGES, null) },
                     onDisableInternet = { scope.launch { service.disableInternetImmediately() } },
                 )
@@ -329,10 +337,28 @@ private fun TabContentRoute(
                 messageRequests = snapshot.messageRequests,
                 isFakeService = fakeService != null,
                 onUpdateDisplayName = { name ->
-                    scope.launch { showErrorIfFailed(service.setDisplayName(name), snackbarHostState) }
+                    scope.launch {
+                        val res = service.setDisplayName(name)
+                        if (res is ServiceResult.Success) {
+                            snackbarHostState.showSnackbar("Display name saved")
+                        } else {
+                            showErrorIfFailed(res, snackbarHostState)
+                        }
+                    }
                 },
                 onImportContactCard = { uri ->
-                    scope.launch { showErrorIfFailed(service.importContactCard(uri), snackbarHostState) }
+                    scope.launch {
+                        val res = service.importContactCard(uri)
+                        if (res is ServiceResult.Success) {
+                            snackbarHostState.showSnackbar("Contact added: ${res.value.displayName}")
+                        } else {
+                            showErrorIfFailed(res, snackbarHostState)
+                        }
+                    }
+                },
+                onOpenChat = { id ->
+                    onOpenChat(id.value)
+                    scope.launch { service.markConversationRead(id) }
                 },
                 onVerifyContact = { id, fp ->
                     scope.launch { showErrorIfFailed(service.markContactVerified(id, fp), snackbarHostState) }

@@ -230,18 +230,26 @@ class BleRawFrameConformanceTest {
             }
             assertEquals(5, firstFive.await().size)
 
-            // Non-fatal permission & radio degradation
+            // Non-fatal permission & radio degradation + automatic recovery via refreshRadioIfNeeded()
             nodeA.stop()
             pair.simulatePermissionMissingOnA = true
             nodeA.start()
             assertFalse(nodeA.isAvailable.value)
             assertEquals(BleUnavailabilityReason.PERMISSION_MISSING, nodeA.unavailabilityReason.value)
 
-            nodeA.stop()
             pair.simulatePermissionMissingOnA = false
+            nodeA.refreshRadioIfNeeded()
+            assertTrue(nodeA.isAvailable.value)
+            assertEquals(BleUnavailabilityReason.NONE, nodeA.unavailabilityReason.value)
+
+            nodeA.stop()
             pair.simulateRadioOffOnA = true
             nodeA.start()
             assertFalse(nodeA.isAvailable.value)
             assertEquals(BleUnavailabilityReason.RADIO_DISABLED, nodeA.unavailabilityReason.value)
+
+            pair.simulateRadioOffOnA = false
+            nodeA.refreshRadioIfNeeded()
+            assertTrue(nodeA.isAvailable.value)
         }
 }

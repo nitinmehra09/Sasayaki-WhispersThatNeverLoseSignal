@@ -92,6 +92,8 @@ public fun OmniMeshTopBar(
 public fun TransportStatusBanner(
     consent: InternetConsentState,
     meshStatus: MeshStatus,
+    missingMeshPermissions: Boolean = false,
+    onRequestMeshPermissions: () -> Unit = {},
     onQuickToggleInternet: () -> Unit,
     onDisableInternet: () -> Unit,
 ) {
@@ -105,6 +107,8 @@ public fun TransportStatusBanner(
                 "[NET] INTERNET MODE ON: messages may travel over the internet • BRIDGING for others"
             isInternet ->
                 "[NET] INTERNET MODE ON: messages may travel over the internet"
+            missingMeshPermissions ->
+                "[BLE] Bluetooth permission needed to find nearby phones"
             else -> {
                 val queuedSuffix =
                     if (meshStatus.queuedOutboundCount > 0) {
@@ -138,6 +142,10 @@ public fun TransportStatusBanner(
                         ),
                 ) {
                     Text("Turn off")
+                }
+            } else if (missingMeshPermissions) {
+                Button(onClick = onRequestMeshPermissions) {
+                    Text("Allow BLE")
                 }
             } else {
                 OutlinedButton(onClick = onQuickToggleInternet) {

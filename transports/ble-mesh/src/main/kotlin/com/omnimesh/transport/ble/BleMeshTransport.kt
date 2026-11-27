@@ -97,6 +97,11 @@ public class BleMeshTransport(
         syncMappedState()
     }
 
+    public suspend fun refreshRadioIfNeeded() {
+        engine.refreshRadioIfNeeded()
+        syncMappedState()
+    }
+
     override suspend fun stop() {
         engine.stop()
         syncMappedState()

@@ -1,7 +1,13 @@
 package com.omnimesh.app.ui.screens
 
+import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,6 +40,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.omnimesh.app.ui.qr.QrScannerActivity
 import com.omnimesh.app.ui.qr.StaticQrGenerator
 import com.omnimesh.core.service.ContactId
 import com.omnimesh.core.service.ContactRecord
@@ -41,6 +49,7 @@ import com.omnimesh.core.service.ContactRelation
 import com.omnimesh.core.service.IdentitySummary
 import com.omnimesh.core.service.VerificationStatus
 
+@Suppress("LongParameterList")
 @Composable
 public fun ContactsScreen(
     localIdentity: IdentitySummary?,
@@ -49,6 +58,7 @@ public fun ContactsScreen(
     isFakeService: Boolean,
     onUpdateDisplayName: (String) -> Unit,
     onImportContactCard: (String) -> Unit,
+    onOpenChat: (ContactId) -> Unit = {},
     onVerifyContact: (ContactId, String) -> Unit,
     onAcceptRequest: (ContactId) -> Unit,
     onBlockContact: (ContactId) -> Unit,
@@ -99,6 +109,7 @@ public fun ContactsScreen(
             ContactRowCard(
                 contact = contact,
                 isFakeService = isFakeService,
+                onOpenChat = { onOpenChat(contact.id) },
                 onVerifyClick = { verifyingContact = contact },
                 onBlock = { onBlockContact(contact.id) },
                 onUnblock = { onUnblockContact(contact.id) },
@@ -180,10 +191,43 @@ private fun OwnIdentityCard(
 
 @Composable
 private fun ImportContactCardBox(onImportContactCard: (String) -> Unit) {
+    val context = LocalContext.current
     var uriInput by rememberSaveable { mutableStateOf("") }
+    val qrScannerLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val scanned = result.data?.getStringExtra(QrScannerActivity.EXTRA_SCANNED_QR)
+            if (result.resultCode == Activity.RESULT_OK && !scanned.isNullOrBlank()) {
+                onImportContactCard(scanned)
+            }
+        }
+    val launchScanner = {
+        qrScannerLauncher.launch(Intent(context, QrScannerActivity::class.java))
+    }
+    val cameraPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                launchScanner()
+            }
+        }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Add Contact (Paste QR / Card URI)", style = MaterialTheme.typography.titleSmall)
+            Text("Add Contact (Scan QR or Paste URI)", style = MaterialTheme.typography.titleSmall)
+            Button(
+                onClick = {
+                    val hasCamera =
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED
+                    if (hasCamera) {
+                        launchScanner()
+                    } else {
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Scan Contact QR Code")
+            }
             OutlinedTextField(
                 value = uriInput,
                 onValueChange = { uriInput = it },
@@ -191,14 +235,15 @@ private fun ImportContactCardBox(onImportContactCard: (String) -> Unit) {
                 label = { Text("omnimesh://c/v1/...") },
                 singleLine = true,
             )
-            Button(
+            OutlinedButton(
                 onClick = {
                     onImportContactCard(uriInput)
                     uriInput = ""
                 },
                 enabled = uriInput.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Import Contact")
+                Text("Import Pasted URI")
             }
         }
     }
@@ -226,6 +271,7 @@ private fun RequestRowCard(
 private fun ContactRowCard(
     contact: ContactRecord,
     isFakeService: Boolean,
+    onOpenChat: () -> Unit,
     onVerifyClick: () -> Unit,
     onBlock: () -> Unit,
     onUnblock: () -> Unit,
@@ -244,8 +290,11 @@ private fun ContactRowCard(
             }
             Text(contact.fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!isBlocked) {
+                    Button(onClick = onOpenChat) { Text("Chat") }
+                }
                 if (!isBlocked && contact.verificationStatus != VerificationStatus.VERIFIED) {
-                    Button(onClick = onVerifyClick) { Text("Verify") }
+                    OutlinedButton(onClick = onVerifyClick) { Text("Verify") }
                 }
                 if (isBlocked) {
                     OutlinedButton(onClick = onUnblock) { Text("Unblock") }

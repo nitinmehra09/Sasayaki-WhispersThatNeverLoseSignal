@@ -176,7 +176,20 @@ public class AndroidOmniMeshService(
      */
     public suspend fun processDueQueueAndTimers() {
         val session = activeSession ?: return
+        session.bleTransport.refreshRadioIfNeeded()
         session.coreService.router.processDueQueue()
+    }
+
+    /**
+     * Re-starts BLE advertising/scanning once runtime Bluetooth permissions are granted or
+     * Bluetooth is turned on after initial app launch.
+     */
+    public fun refreshBleRadioAsync() {
+        scope.launch {
+            val session = activeSession ?: return@launch
+            session.bleTransport.refreshRadioIfNeeded()
+            session.coreService.router.processDueQueue()
+        }
     }
 
     /**
