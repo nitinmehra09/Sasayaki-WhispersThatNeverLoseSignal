@@ -43,8 +43,8 @@ Both tracks can start after **AB0.2**. Use the frozen contracts and shared fixtu
 
 ### Person A
 
-- [ ] **A1.1 — Build the core and in-memory storage.** Implement the envelope, approved crypto flow, conditional LZ4 compression, padding, fragmentation and reassembly, dedupe, bounded relay and queue logic, and signed receipts. Verify with golden vectors and unit/property tests for tampering, replay, drops, reordering, duplicate and conflicting fragments, and expiry.
-- [ ] **A1.2 — Build the simulator and fake transport.** Add virtual nodes, controlled loss and latency, and the shared transport conformance suite. After **A1.1**, demonstrate multi-hop routing, save-before-send semantics in the fake store, retry behavior, and single delivery across multiple virtual routes.
+- [x] **A1.1 — Build the core and in-memory storage.** Implement the envelope, approved crypto flow, conditional LZ4 compression, padding, fragmentation and reassembly, dedupe, bounded relay and queue logic, and signed receipts. Verify with golden vectors and unit/property tests for tampering, replay, drops, reordering, duplicate and conflicting fragments, and expiry. *(Implemented & locally verified on stacked branch `person-a/independent-phases-1-to-8` in `:core`; 24/24 `:core:test` including real libsodium `GV-01`..`GV-06`/`NEG-01`..`NEG-10`, Kotest UTF-8 property tests, and `CorePurityTest`. Subject to `AB0.2` freeze / `B0.1` MTU confirmation and `AB1.1` cross-review.)*
+- [x] **A1.2 — Build the simulator and fake transport.** Add virtual nodes, controlled loss and latency, and the shared transport conformance suite. After **A1.1**, demonstrate multi-hop routing, save-before-send semantics in the fake store, retry behavior, and single delivery across multiple virtual routes. *(Implemented & locally verified on stacked branch `person-a/independent-phases-1-to-8` in `:simulator`; 7/7 `:simulator:test` passing `TC-01`..`TC-10`, A→B→C opaque relay + signed receipt, restart recovery, and dual-path BLE+internet dedupe.)*
 
 ### Person B
 
@@ -55,8 +55,8 @@ Both tracks can start after **AB0.2**. Use the frozen contracts and shared fixtu
 
 ### Person A
 
-- [ ] **A1.3 — Add durable storage and Android key wrapping.** After **A1.1**, implement the storage and key contracts in `app-android/` with Room, SQLCipher, and Android Keystore. Verify restart recovery, save-before-send, idempotent retries, persisted settings/verification/partial fragments, and Keystore-key deletion before file cleanup.
-- [ ] **A1.4 — Add Nostr.** After **A1.2**, implement the user-editable relay list, opaque frames and throwaway event signing, own-message and bridge modes, and immediate socket/subscription shutdown. Run conformance checks and verify that Off performs zero internet sends or receives, including queued fragments.
+- [x] **A1.3 — Add durable storage and Android key wrapping.** After **A1.1**, implement the storage and key contracts in `app-android/` with Room, SQLCipher, and Android Keystore. Verify restart recovery, save-before-send, idempotent retries, persisted settings/verification/partial fragments, and Keystore-key deletion before file cleanup. *(Implemented & locally verified on stacked branch `person-a/independent-phases-1-to-8` in `app-android` `com.omnimesh.app.data.*`; Room 2.8.5 + SQLCipher 4.20.0 + direct `AndroidKeyStore` AES-256-GCM + `AndroidPanicWipeCoordinator`; 8/8 `:app-android:testDebugUnitTest` + debug APK passing. Physical-device StrongBox/TEE smoke pending `AB1.2`.)*
+- [x] **A1.4 — Add Nostr.** After **A1.2**, implement the user-editable relay list, opaque frames and throwaway event signing, own-message and bridge modes, and immediate socket/subscription shutdown. Run conformance checks and verify that Off performs zero internet sends or receives, including queued fragments. *(Implemented & locally verified on stacked branch `person-a/independent-phases-1-to-8` in `:transports:internet-nostr`; NIP-01/NIP-40 + BIP-340 throwaway keys via `secp256k1-kmp`, `OFF` zero-I/O & immediate close verified against local MockWebServer WebSocket relay in `TC-01`..`TC-11`, plus Phase 7 slow-link profile; 3/3 `:transports:internet-nostr:test` passing.)*
 
 ### Person B
 
