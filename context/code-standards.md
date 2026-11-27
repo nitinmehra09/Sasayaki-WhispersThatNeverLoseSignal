@@ -10,7 +10,17 @@
 ## Kotlin and Android
 
 - Use pure Kotlin for the portable core and Kotlin, coroutines/Flow, and Compose Material 3 for the Android app. Use Android BLE APIs and isolate Android-specific dependencies from the core.
-- Set `minSdk = 26` and target the latest stable SDK at setup. Use Gradle Kotlin DSL and version catalogs, ktlint and detekt, and GitHub Actions. Document the actual build commands when the skeleton exists.
+- Set `minSdk = 26` and target the latest stable SDK at setup (pinned to `compileSdk = 36` / `targetSdk = 36`, Android 16 stable, with Gradle 9.4.1, AGP 9.2.1, Kotlin 2.2.10, and JDK 21). Use Gradle Kotlin DSL and version catalogs (`gradle/libs.versions.toml`), ktlint (`org.jlleitschuh.gradle.ktlint`), detekt (`dev.detekt`), and GitHub Actions (`.github/workflows/ci.yml`).
+
+### Build and Verification Commands
+
+Run from the repository root with JDK 21:
+
+- Format Kotlin and build scripts: `./gradlew ktlintFormat` (Windows: `.\gradlew.bat ktlintFormat`)
+- Check style (ktlint): `./gradlew ktlintCheck --no-daemon`
+- Run static analysis (detekt): `./gradlew detekt --no-daemon`
+- Run all JVM unit, Kotest property, and Robolectric unit tests: `./gradlew :core:test :simulator:test :transports:internet-nostr:test :transports:ble-mesh:testDebugUnitTest :app-android:testDebugUnitTest --no-daemon`
+- Assemble Android debug APK: `./gradlew :app-android:assembleDebug --no-daemon`
 
 ## Data and Storage
 
