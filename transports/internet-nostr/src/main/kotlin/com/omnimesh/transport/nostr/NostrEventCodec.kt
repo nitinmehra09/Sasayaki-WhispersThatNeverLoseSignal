@@ -87,9 +87,11 @@ public data class SignedNostrEvent(
  * NIP-01 + NIP-40 event codec with fresh throwaway secp256k1 BIP-340 Schnorr signing per event (`A1.4`).
  */
 public class NostrEventCodec(
-    private val secp256k1: Secp256k1 = Secp256k1.get(),
+    secpProvider: () -> Secp256k1 = { Secp256k1.get() },
     private val random: SecureRandom = SecureRandom(),
 ) {
+    private val secp256k1: Secp256k1 by lazy(secpProvider)
+
     public fun wrapAndSignFrame(
         wireFrame: ByteArray,
         routingTagValue: String,

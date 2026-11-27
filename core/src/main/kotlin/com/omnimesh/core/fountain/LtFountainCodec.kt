@@ -47,10 +47,21 @@ public data class FountainFrame(
             val blockCount = buf.getShort().toInt() and 0xFFFF
             val frameIndex = buf.getInt()
             val deg = buf.getShort().toInt() and 0xFFFF
+            require(totalBytes in 1..LtFountainEncoder.MAX_TRANSFER_BYTES) {
+                "Invalid fountain totalBytes: $totalBytes"
+            }
+            require(blockSize in LtFountainEncoder.MIN_BLOCK_SIZE..LtFountainEncoder.MAX_BLOCK_SIZE) {
+                "Invalid fountain blockSize: $blockSize"
+            }
+            val expectedBlocks = (totalBytes + blockSize - 1) / blockSize
+            require(blockCount == expectedBlocks && frameIndex >= 0) {
+                "Invalid fountain blockCount or frameIndex"
+            }
             require(deg in 1..blockCount && buf.remaining() == deg * 2 + blockSize) {
                 "Malformed fountain degree/payload"
             }
             val indices = IntArray(deg) { buf.getShort().toInt() and 0xFFFF }
+            require(indices.all { it in 0 until blockCount }) { "Fountain block index out of range" }
             val payload = Bytes.copyOf(ByteArray(blockSize).also { buf.get(it) })
             return FountainFrame(transferId, totalBytes, sha256, blockSize, blockCount, frameIndex, indices, payload)
         }

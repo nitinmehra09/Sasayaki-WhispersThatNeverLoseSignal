@@ -229,8 +229,9 @@ public class RoomQueueStore(
                     queueDao.deleteEntry(oldest)
                 }
             }
-            val keyHex = "${entry.msgId.toHexLower()}-${fragment.fragIndex}"
-            queueDao.upsertEntry(entry.toEntity(keyHex))
+            val compositeKey = Bytes.copyOf(entry.msgId.toByteArray() + byteArrayOf(fragment.fragIndex.toByte()))
+            val keyHex = compositeKey.toHexLower()
+            queueDao.upsertEntry(entry.copy(msgId = compositeKey).toEntity(keyHex))
             queueDao.upsertFragments(listOf(fragment.toEntity(keyHex)))
             true
         }

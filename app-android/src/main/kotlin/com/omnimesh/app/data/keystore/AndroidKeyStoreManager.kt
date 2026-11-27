@@ -10,6 +10,8 @@ import com.omnimesh.core.crypto.DecryptionKeyDescriptor
 import com.omnimesh.core.crypto.KeyStore
 import com.omnimesh.core.crypto.ProtocolCrypto
 import com.omnimesh.core.crypto.PublicIdentity
+import com.omnimesh.core.rotation.KeyRotationManager
+import com.omnimesh.core.rotation.KeyRotationStatement
 import com.omnimesh.core.store.Bytes
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -216,6 +218,90 @@ public class AndroidKeyStoreManager(
         }
 
     /**
+     * Phase 8 local identity rotation: generates fresh Ed25519 + X25519 keys, moves the previous
+     * X25519 key into persisted `retiredX25519` for grace-period decryption, atomically re-wraps
+     * `identity_keys.wrap`, and zeroizes the retiring Ed25519 seed.
+     */
+    public suspend fun rotateIdentity(): Pair<PublicIdentity, PublicIdentity> =
+        mutex.withLock {
+            val (oldPub, newPub, _) = rotateIdentityLocked(signStatement = false, issuedAtMs = 0L, expiresAtMs = 0L)
+            oldPub to newPub
+        }
+
+    /**
+     * Phase 8 local identity rotation with dual-signed [KeyRotationStatement] created BEFORE the
+     * retiring Ed25519 seed is zeroized, preserving `VERIFIED` trust for contacts who receive it.
+     */
+    public suspend fun rotateIdentityAndSignStatement(
+        issuedAtMs: Long,
+        expiresAtMs: Long,
+    ): Pair<PublicIdentity, KeyRotationStatement> =
+        mutex.withLock {
+            val (_, newPub, stmt) =
+                rotateIdentityLocked(signStatement = true, issuedAtMs = issuedAtMs, expiresAtMs = expiresAtMs)
+            newPub to requireNotNull(stmt)
+        }
+
+    private fun rotateIdentityLocked(
+        signStatement: Boolean,
+        issuedAtMs: Long,
+        expiresAtMs: Long,
+    ): Triple<PublicIdentity, PublicIdentity, KeyRotationStatement?> {
+        val previous = loadOrCreateIdentityLocked()
+        val newEdSeed = crypto.ed25519GenerateKeyPair().privateKey
+        val newEdPk = crypto.ed25519PublicFromSeed(newEdSeed)
+        val newXSk = crypto.x25519GenerateKeyPair().privateKey
+        val newXPk = crypto.x25519PublicFromPrivate(newXSk)
+        val newKeyId = ProtocolCrypto.deriveKeyId(crypto, newEdPk, newXPk)
+        val newPub = PublicIdentity(Bytes.copyOf(newEdPk), Bytes.copyOf(newXPk), newKeyId)
+
+        val statement =
+            if (signStatement) {
+                KeyRotationManager.createSignedStatement(
+                    crypto = crypto,
+                    oldEd25519Seed = previous.ed25519Seed,
+                    oldKeyId = previous.publicIdentity.keyId,
+                    newEd25519Seed = newEdSeed,
+                    newX25519Pk = Bytes.copyOf(newXPk),
+                    issuedAtMs = issuedAtMs,
+                    expiresAtMs = expiresAtMs,
+                )
+            } else {
+                null
+            }
+
+        val updatedRetired = LinkedHashMap<Bytes, Pair<Bytes, ByteArray>>(previous.retiredX25519)
+        updatedRetired[previous.publicIdentity.keyId] =
+            previous.publicIdentity.x25519PublicKey to previous.x25519Sk.copyOf()
+        while (updatedRetired.size > MAX_RETIRED_DECRYPTION_KEYS) {
+            val oldestKey = updatedRetired.keys.first()
+            updatedRetired.remove(oldestKey)?.second?.let { crypto.zeroize(it) }
+        }
+
+        val next =
+            CachedIdentity(
+                publicIdentity = newPub,
+                ed25519Seed = newEdSeed,
+                x25519Sk = newXSk,
+                retiredX25519 = updatedRetired,
+            )
+        persistIdentityLocked(next)
+        crypto.zeroize(previous.ed25519Seed)
+        crypto.zeroize(previous.x25519Sk)
+        cachedIdentity = next
+        return Triple(previous.publicIdentity, newPub, statement)
+    }
+
+    private fun persistIdentityLocked(identity: CachedIdentity) {
+        val payload = encodeIdentityPayload(identity)
+        try {
+            writeAtomically(identityFile, wrappingCipher.wrap(payload, AAD_IDENTITY))
+        } finally {
+            crypto.zeroize(payload)
+        }
+    }
+
+    /**
      * KEY-FIRST PANIC WIPE:
      * 1. Deletes Android Keystore master wrapping key FIRST.
      * 2. Zeroizes all in-memory key material.
@@ -270,12 +356,7 @@ public class AndroidKeyStoreManager(
                 ed25519Seed = edSeed,
                 x25519Sk = xSk,
             )
-        val payload = encodeIdentityPayload(created)
-        try {
-            writeAtomically(identityFile, wrappingCipher.wrap(payload, AAD_IDENTITY))
-        } finally {
-            crypto.zeroize(payload)
-        }
+        persistIdentityLocked(created)
         return created
     }
 
@@ -335,6 +416,7 @@ public class AndroidKeyStoreManager(
     public companion object {
         private val AAD_DB_KEY = "omnimesh.wrap.dbkey.v1".toByteArray(Charsets.US_ASCII)
         private val AAD_IDENTITY = "omnimesh.wrap.identity.v1".toByteArray(Charsets.US_ASCII)
+        public const val MAX_RETIRED_DECRYPTION_KEYS: Int = 4
 
         public fun defaultKeysDir(context: Context): File = File(context.noBackupFilesDir, "keys")
     }
@@ -364,7 +446,7 @@ public class AndroidPanicWipeCoordinator(
         keyStore.destroyAllKeys()
 
         // Step 3: Close Room/SQLCipher DB and remove all encrypted files
-        cleanupFiles()
+        cleanupFilesAfterKeyDestruction()
     }
 
     /**
@@ -377,11 +459,16 @@ public class AndroidPanicWipeCoordinator(
             return false
         }
         keyStore.destroyAllKeys()
-        cleanupFiles()
+        cleanupFilesAfterKeyDestruction()
         return true
     }
 
-    private suspend fun cleanupFiles() {
+    /**
+     * Closes the Room/SQLCipher database and removes all encrypted storage files, WAL/SHM journals,
+     * wrapped key files, caches, and the crash-recovery sentinel. Intended to run ONLY AFTER
+     * [KeyStore.destroyAllKeys] has deleted the Android Keystore master wrapping key.
+     */
+    public suspend fun cleanupFilesAfterKeyDestruction() {
         closeDatabase()
         databaseFile.delete()
         File("${databaseFile.path}-wal").delete()

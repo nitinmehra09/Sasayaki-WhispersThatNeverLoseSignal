@@ -300,10 +300,10 @@ internal class OutboundTransportDispatcher(
         val shouldExcludeSource = entry.isRelayedThirdParty && sourcePeer != null && peers.isNotEmpty()
         return if (shouldExcludeSource) {
             val targets = peers.filter { it.value != sourcePeer }
-            val sentAny = targets.any { target -> transport.send(raw, target) is SendResult.Sent }
+            val sentCount = targets.count { target -> transport.send(raw, target) is SendResult.Sent }
             when {
                 targets.isEmpty() -> SendResult.TransientFailure("No non-origin peers")
-                sentAny -> SendResult.Sent
+                sentCount > 0 -> SendResult.Sent
                 else -> SendResult.TransientFailure("Peer send failed")
             }
         } else {

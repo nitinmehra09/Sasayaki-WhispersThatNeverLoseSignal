@@ -15,8 +15,13 @@ import com.omnimesh.app.data.store.RoomSeenCache
 import com.omnimesh.app.data.store.RoomSettingsStore
 import com.omnimesh.core.crypto.CryptoBackend
 import com.omnimesh.core.crypto.KeyPairBytes
+import com.omnimesh.core.crypto.OmniClock
+import com.omnimesh.core.rotation.KeyRotationManager
 import com.omnimesh.core.service.InternetMode
 import com.omnimesh.core.service.MessageDirection
+import com.omnimesh.core.service.ServiceError
+import com.omnimesh.core.service.ServiceResult
+import com.omnimesh.core.service.WipeState
 import com.omnimesh.core.store.Bytes
 import com.omnimesh.core.store.ContactTrustState
 import com.omnimesh.core.store.MessageTimestamps
@@ -29,6 +34,11 @@ import com.omnimesh.core.store.StoredContact
 import com.omnimesh.core.store.StoredDeliveryStatus
 import com.omnimesh.core.store.StoredMessage
 import com.omnimesh.core.store.StoredWireFragment
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -114,13 +124,20 @@ private class TestAndroidCryptoStub : CryptoBackend {
     override fun ed25519SignDetached(
         message: ByteArray,
         seed32: ByteArray,
-    ): ByteArray = ByteArray(64)
+    ): ByteArray {
+        val pk = ed25519PublicFromSeed(seed32)
+        return sha256(pk + message) + sha256(message + pk)
+    }
 
     override fun ed25519VerifyDetached(
         signature64: ByteArray,
         message: ByteArray,
         publicKey32: ByteArray,
-    ): Boolean = true
+    ): Boolean {
+        if (signature64.size != 64 || publicKey32.size != 32) return false
+        val expected = sha256(publicKey32 + message) + sha256(message + publicKey32)
+        return constantTimeEquals(signature64, expected)
+    }
 
     override fun x25519GenerateKeyPair(): KeyPairBytes {
         val sk = randomBytes(32)
@@ -332,5 +349,122 @@ class AndroidPersistenceAndWipeTest {
             assertTrue(coordinator.recoverInterruptedWipeIfNeeded())
             assertFalse(dbFile.exists())
             root.deleteRecursively()
+        }
+
+    @Test
+    fun `Phase 8 AndroidKeyStoreManager rotates identity, persists retired keys, and signs transition`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val root = File(context.cacheDir, "rot_test_${System.nanoTime()}").apply { mkdirs() }
+            val keysDir = File(root, "keys")
+            val crypto = TestAndroidCryptoStub()
+            val cipher = RecordingAesGcmWrappingCipher(mutableListOf())
+            val nowMs = 1_795_694_400_000L
+
+            try {
+                val ks1 = AndroidKeyStoreManager(keysDir, crypto, cipher)
+                val initial = ks1.getOrCreateIdentity()
+                val (rotated, stmt) = ks1.rotateIdentityAndSignStatement(nowMs, nowMs + 86_400_000L)
+                assertTrue(initial.keyId != rotated.keyId)
+                assertTrue(KeyRotationManager.verifyStatement(crypto, stmt, nowMs + 1_000L))
+
+                // Forged statement fails verification
+                val forged = stmt.copy(oldKeySignature = Bytes.copyOf(ByteArray(64) { 0x5A }))
+                assertFalse(KeyRotationManager.verifyStatement(crypto, forged, nowMs + 1_000L))
+
+                // Simulate process restart with fresh AndroidKeyStoreManager reading wrapped file
+                val ks2 = AndroidKeyStoreManager(keysDir, crypto, cipher)
+                assertEquals(rotated, ks2.getOrCreateIdentity())
+                val keysAfterRestart = ks2.listDecryptionKeys()
+                assertEquals(2, keysAfterRestart.size)
+                assertTrue(keysAfterRestart.any { it.keyId == rotated.keyId && it.isPrimary })
+                assertTrue(keysAfterRestart.any { it.keyId == initial.keyId && !it.isPrimary })
+
+                val peerEph = Bytes.copyOf(crypto.randomBytes(32))
+                assertNotNull(ks2.computeX25519SharedSecret(rotated.keyId, peerEph))
+                assertNotNull(ks2.computeX25519SharedSecret(initial.keyId, peerEph))
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `AndroidDataLayerFactory recovers orphan wipe, wires Room and service, and runs key-first wipe`(): Unit =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val root = File(context.cacheDir, "factory_test_${System.nanoTime()}").apply { mkdirs() }
+            val dbName = "factory_test_${System.nanoTime()}.db"
+            val dbFile = context.getDatabasePath(dbName)
+            val cacheSub = File(root, "cache").apply { mkdirs() }
+            val events = mutableListOf<String>()
+            val cipher = RecordingAesGcmWrappingCipher(events)
+            val crypto = TestAndroidCryptoStub()
+            val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val fixedClock =
+                object : OmniClock {
+                    override fun nowWallMs(): Long = 1_795_694_400_000L
+
+                    override fun nowMonotonicMs(): Long = 1_795_694_400_000L
+                }
+
+            // Plant orphaned DB file while Keystore master key is absent -> triggers crash-recovery wipe
+            dbFile.parentFile?.mkdirs()
+            dbFile.writeText("stale-orphan-before-restart")
+
+            val layer =
+                AndroidDataLayerFactory.create(
+                    context = context,
+                    scope = serviceScope,
+                    localTransports = emptyList(),
+                    config =
+                        AndroidDataLayerConfig(
+                            crypto = crypto,
+                            clock = fixedClock,
+                            wrappingCipher = cipher,
+                            databaseOpener = { ctx, _, _ ->
+                                Room
+                                    .databaseBuilder(ctx, OmniMeshDatabase::class.java, dbName)
+                                    .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
+                                    .allowMainThreadQueries()
+                                    .build()
+                            },
+                            noBackupDir = root,
+                            databaseFile = dbFile,
+                            cacheDir = cacheSub,
+                            initialDisplayName = "Field Node",
+                            onDatabaseClosed = { events.add("CLOSE_DATABASE") },
+                        ),
+                )
+            try {
+                assertTrue(layer.recoveredInterruptedWipe)
+                events.clear()
+
+                assertTrue(layer.messagingService.start() is ServiceResult.Success)
+                assertEquals(InternetMode.OFF, layer.messagingService.internetConsent.value.mode)
+
+                val peerEd = Bytes.copyOf(ByteArray(32) { 0x1A }).toHexLower()
+                val peerX = Bytes.copyOf(ByteArray(32) { 0x2B }).toHexLower()
+                val addRes = layer.messagingService.addContactManually("Alice", peerEd, peerX)
+                assertTrue(addRes is ServiceResult.Success)
+                val contactId = (addRes as ServiceResult.Success).value.id
+
+                val sendRes = layer.messagingService.sendMessage(contactId, "Offline queued message")
+                assertTrue(sendRes is ServiceResult.Success)
+
+                val wipeRes = layer.messagingService.requestPanicWipe()
+                assertTrue(wipeRes is ServiceResult.Success)
+                assertEquals(WipeState.Completed, layer.messagingService.wipeState.value)
+                assertEquals(listOf("DELETE_KEYSTORE_KEY", "CLOSE_DATABASE"), events)
+                assertFalse(cipher.hasMasterKey())
+
+                val afterWipe = layer.messagingService.sendMessage(contactId, "Should fail")
+                assertEquals(ServiceResult.Failure(ServiceError.ServiceWiped), afterWipe)
+            } finally {
+                serviceScope.cancel()
+                layer.database.close()
+                context.deleteDatabase(dbName)
+                root.deleteRecursively()
+            }
+            Unit
         }
 }
