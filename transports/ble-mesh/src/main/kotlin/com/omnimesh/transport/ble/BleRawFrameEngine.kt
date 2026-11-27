@@ -119,12 +119,18 @@ public interface BleRadioEventListener {
     )
 }
 
+internal interface BleEngineObserver {
+    fun onStateSynced()
+
+    fun onFrameReceived(frame: BleRawInboundFrame)
+}
+
 /**
  * Raw-frame BLE mesh transport engine (`B1.2`).
  *
  * Satisfies all opaque raw-frame lifecycle, fidelity, bounds, shutdown, burst, and non-fatal
  * permission/radio requirements (`TC-01`..`TC-10` in `docs/transport-contract.md`) and wraps
- * cleanly behind `com.omnimesh.core.transport.Transport` once `AB0.2` freezes contracts.
+ * cleanly behind `com.omnimesh.core.transport.Transport`.
  */
 public class BleRawFrameEngine(
     private val radioBridge: BleRadioBridge,
@@ -136,6 +142,9 @@ public class BleRawFrameEngine(
 ) {
     private val lifecycleMutex = Mutex()
     private val linkFrameCounter = AtomicInteger(1)
+
+    @Volatile
+    internal var observer: BleEngineObserver? = null
 
     @Volatile
     private var radioEnabledFlag: Boolean = true
@@ -199,14 +208,15 @@ public class BleRawFrameEngine(
                         peerRegistry.allowInboundFrame(peerToken, nowMono)
                 if (validFrame) {
                     val frameBytes = requireNotNull(reassembled).copyOf()
-                    _inboundFrames.tryEmit(
+                    val inbound =
                         BleRawInboundFrame(
                             bytes = frameBytes,
                             fromPeerToken = peerToken,
                             receivedAtMonotonicMs = nowMono,
                             receivedAtWallMs = wallClockMs(),
-                        ),
-                    )
+                        )
+                    _inboundFrames.tryEmit(inbound)
+                    observer?.onFrameReceived(inbound)
                 }
             }
 
@@ -344,5 +354,6 @@ public class BleRawFrameEngine(
             }
         _unavailabilityReason.value = reason
         _isAvailable.value = _state.value == BleEngineState.RUNNING && reason == BleUnavailabilityReason.NONE
+        observer?.onStateSynced()
     }
 }

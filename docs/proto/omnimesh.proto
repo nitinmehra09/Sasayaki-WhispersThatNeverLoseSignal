@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package omnimesh.v1;
+
+option java_package = "com.omnimesh.core.envelope.proto";
+option java_multiple_files = true;
+
+// InnerMessage is serialized to Protobuf, optionally LZ4-block compressed,
+// padded to a fixed size bucket, and encrypted inside the outer wire envelope.
+//
+// Security invariant: sender identity and Ed25519 signature ALWAYS stay inside
+// the AEAD ciphertext. Relays never parse InnerMessage.
+//
+// Canonical signing rule: Ed25519 signs the fixed 194-byte binary structure
+// defined in docs/protocol-spec.md Section 5.2 (NOT raw Protobuf bytes),
+// avoiding cross-implementation Protobuf serialization ambiguity.
+message InnerMessage {
+  // Must equal outer wire header version (1 in Phase 1).
+  uint32 protocol_version = 1;
+
+  // 16-byte random message ID. Must match outer wire header msg_id verbatim.
+  bytes msg_id = 2;
+
+  // 32-byte Ed25519 long-term verifying public key of the sender.
+  bytes sender_ed25519_pk = 3;
+
+  // 8-byte key identifier derived as:
+  // SHA-256("omnimesh.v1.keyid" || sender_ed25519_pk || sender_x25519_pk)[0..8].
+  bytes sender_key_id = 4;
+
+  // 32-byte Ed25519 long-term public key of the intended recipient.
+  bytes recipient_ed25519_pk = 5;
+
+  // 8-byte key identifier of the recipient's target key pair.
+  bytes recipient_key_id = 6;
+
+  // UTC creation timestamp in epoch milliseconds.
+  int64 created_at_ms = 7;
+
+  // UTC expiration timestamp in epoch milliseconds.
+  // Phase 1 default: created_at_ms + 86_400_000 (24 hours).
+  int64 expires_at_ms = 8;
+
+  // 64-byte detached Ed25519 signature over canonical_signed_bytes (194 bytes).
+  bytes signature = 9;
+
+  // Payload body; MUST match outer header msg_type:
+  //   0x01 (DIRECT_MESSAGE)   -> chat
+  //   0x02 (DELIVERY_RECEIPT) -> receipt
+  oneof body {
+    TextChatBody chat = 10;
+    DeliveryReceiptBody receipt = 11;
+  }
+
+  // 32-byte X25519 agreement public key of the sender.
+  // Enables verification of sender_key_id and replying to unknown message
+  // requests once accepted by the user.
+  bytes sender_x25519_pk = 12;
+}
+
+message TextChatBody {
+  // UTF-8 message text. Phase 1 bounds: 1 to 3,584 UTF-8 bytes.
+  string text = 1;
+
+  // Optional 32-character lowercase hex msg_id of a referenced prior message.
+  // Empty string when not replying to a specific message.
+  string reply_to_msg_id_hex = 2;
+}
+
+message DeliveryReceiptBody {
+  // 16-byte msg_id of the verified DIRECT_MESSAGE being acknowledged.
+  bytes acked_msg_id = 1;
+
+  // UTC epoch milliseconds when the recipient verified and persisted the message.
+  int64 received_at_ms = 2;
+}
+
+// Phase 1 static QR / copy-paste contact card (Section 7.1).
+// Encoded as URI: omnimesh://c/v1/<base64url-no-padding(ContactCard bytes)>
+message ContactCard {
+  // Must be 1 for Phase 1.
+  uint32 card_version = 1;
+
+  // User-chosen display name. UTF-8, 1 to 64 bytes.
+  string display_name = 2;
+
+  // 32-byte Ed25519 public key.
+  bytes ed25519_pk = 3;
+
+  // 32-byte X25519 public key.
+  bytes x25519_pk = 4;
+
+  // 8-byte key identifier matching deriveKeyId(ed25519_pk, x25519_pk).
+  bytes key_id = 5;
+}

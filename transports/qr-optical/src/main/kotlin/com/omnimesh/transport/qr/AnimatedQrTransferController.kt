@@ -1,5 +1,9 @@
 package com.omnimesh.transport.qr
 
+import com.omnimesh.core.crypto.CryptoBackend
+import com.omnimesh.core.fountain.FountainFrame
+import com.omnimesh.core.fountain.LtFountainDecoder
+import com.omnimesh.core.fountain.LtFountainEncoder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -206,5 +210,58 @@ public class AnimatedQrTransferController(
 
     public companion object {
         public const val TRANSPORT_ID: String = "qr-optical"
+
+        /**
+         * Encodes [payloadBytes] into animated QR frames backed by Person A's real rateless
+         * [LtFountainEncoder] (`blockCount` systematic drops + [repairFrameCount] XOR droplets).
+         */
+        public fun encodePayloadToQrFrames(
+            crypto: CryptoBackend,
+            payloadBytes: ByteArray,
+            blockSize: Int = 400,
+            repairFrameCount: Int = 6,
+        ): List<AnimatedQrFrame> {
+            val encoder = LtFountainEncoder(crypto = crypto, data = payloadBytes, blockSize = blockSize)
+            val totalFrames = encoder.blockCount + repairFrameCount.coerceAtLeast(0)
+            val transferIdHex = encoder.transferId.toHexLower()
+            val shaHex = encoder.sha256.toHexLower()
+            return (0 until totalFrames).map { idx ->
+                val droplet = encoder.generateFrame(idx)
+                AnimatedQrFrame(
+                    transferId = transferIdHex,
+                    totalLengthBytes = payloadBytes.size,
+                    expectedHashHex = shaHex,
+                    frameIndex = idx,
+                    minRequiredFrames = encoder.blockCount,
+                    payloadBytes = droplet.encodeBytes(),
+                )
+            }
+        }
+
+        /**
+         * Creates a [FountainDecoderBridge] backed by Person A's real [LtFountainDecoder] with
+         * belief-propagation peeling and SHA-256 verification.
+         */
+        public fun coreFountainDecoderBridge(crypto: CryptoBackend): FountainDecoderBridge =
+            FountainDecoderBridge { expectedLengthBytes, expectedHashHex, frames ->
+                val decoder = LtFountainDecoder(crypto)
+                var reconstructed: ByteArray? = null
+                for (qrFrame in frames) {
+                    val decoded =
+                        runCatching { FountainFrame.decodeBytes(qrFrame.payloadBytes) }
+                            .mapCatching { droplet -> decoder.addFrame(droplet) }
+                            .getOrNull()
+                    if (decoded != null) {
+                        reconstructed = decoded
+                        break
+                    }
+                }
+                reconstructed?.takeIf {
+                    it.size == expectedLengthBytes &&
+                        com.omnimesh.core.store.Bytes
+                            .copyOf(crypto.sha256(it))
+                            .toHexLower() == expectedHashHex
+                }
+            }
     }
 }

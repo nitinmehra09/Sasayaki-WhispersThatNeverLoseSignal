@@ -37,6 +37,7 @@ public class MeshForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        OmniMeshServiceLocator.initializeRealRuntime(applicationContext)
         ensureNotificationChannel(this)
         observeServiceState()
     }
@@ -91,6 +92,7 @@ public class MeshForegroundService : Service() {
             }
         return try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+            serviceScope.launch { service.start() }
             START_STICKY
         } catch (_: SecurityException) {
             stopSelf()

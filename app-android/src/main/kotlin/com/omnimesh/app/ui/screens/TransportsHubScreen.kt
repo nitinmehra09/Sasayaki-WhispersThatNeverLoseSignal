@@ -35,9 +35,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.omnimesh.app.OmniMeshServiceLocator
 import com.omnimesh.app.network.ConnectivityProfileMode
 import com.omnimesh.app.network.SatelliteProfileController
 import com.omnimesh.app.service.BatteryDutyCyclePolicy
+import com.omnimesh.core.bundle.OmbBundleCodec
 import com.omnimesh.core.service.InternetConsentState
 import com.omnimesh.transport.audio.AudioNoiseFloor
 import com.omnimesh.transport.audio.UltrasonicAudioAdapter
@@ -196,11 +198,13 @@ public fun TransportsHubScreen(
                 maxMsgBytes = satellitePolicy.maxMessageBytes,
                 batteryTier = batteryDecision.tier.name,
                 onSelectProfile = { mode ->
-                    controllers.satelliteController.evaluate(
-                        internetMode = consent.mode,
-                        profileMode = mode,
-                        osDetectedSatellite = SatelliteProfileController.detectOsSatelliteTransport(context),
-                    )
+                    val evaluated =
+                        controllers.satelliteController.evaluate(
+                            internetMode = consent.mode,
+                            profileMode = mode,
+                            osDetectedSatellite = SatelliteProfileController.detectOsSatelliteTransport(context),
+                        )
+                    OmniMeshServiceLocator.applySatelliteSlowLink(evaluated.isSlowLinkActive)
                 },
                 onOpenOnboarding = onOpenOnboarding,
             )
@@ -224,9 +228,25 @@ private fun importBundleStatus(
     uri: android.net.Uri,
 ): String =
     when (val res = SneakernetStorageAdapter.importBundle(contentResolver, uri)) {
-        is SneakernetIoResult.Success -> "Validated ${res.value.size}B .omb bundle (ready for core import)"
+        is SneakernetIoResult.Success -> validateImportedOmbWithCore(res.value)
         is SneakernetIoResult.Failure -> "Import rejected: ${res.reason}"
     }
+
+private fun validateImportedOmbWithCore(rawBytes: ByteArray): String {
+    val crypto = OmniMeshServiceLocator.activeCryptoOrNull
+    return if (crypto == null) {
+        "Pre-validated ${rawBytes.size}B .omb bundle (real crypto inactive in preview mode)"
+    } else {
+        runCatching {
+            OmbBundleCodec.importAndValidateBundle(crypto, rawBytes, System.currentTimeMillis())
+        }.fold(
+            onSuccess = { bundle ->
+                "Verified signed .omb bundle (${bundle.frames.size} frame(s), ${rawBytes.size}B)"
+            },
+            onFailure = { err -> "Signature/structure rejected: ${err.message}" },
+        )
+    }
+}
 
 private fun toggleMockLoraPair(
     adapter: MeshtasticBridgeAdapter,

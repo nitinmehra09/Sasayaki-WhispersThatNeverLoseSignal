@@ -1,5 +1,9 @@
 package com.omnimesh.transport.radio
 
+import com.omnimesh.core.crypto.CryptoBackend
+import com.omnimesh.core.envelope.ProtocolConstants
+import com.omnimesh.core.publicmode.AmateurRadioPublicCodec
+import com.omnimesh.core.publicmode.PublicSignedRadioMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -106,8 +110,9 @@ public class RadioPublicAudioAdapter(
 
     public suspend fun transmitPublicSigned(frame: PublicRadioFrame): RadioTransmitResult {
         val current = _state.value
+        val looksEncryptedV1 = isEncryptedOmniMeshV1Envelope(frame.signedPlaintextBytes)
         return when {
-            frame.isEncryptedPayload || frame.msgTypeByte != PUBLIC_SIGNED_MSG_TYPE ->
+            frame.isEncryptedPayload || frame.msgTypeByte != PUBLIC_SIGNED_MSG_TYPE || looksEncryptedV1 ->
                 RadioTransmitResult.Rejected("Encrypted payloads are forbidden in public amateur-radio mode")
             !current.canTransmit ->
                 RadioTransmitResult.Rejected("Radio adapter is in receive-only mode or missing licensed callsign")
@@ -119,11 +124,29 @@ public class RadioPublicAudioAdapter(
         }
     }
 
+    /**
+     * Verifies and decodes an inbound raw Phase 6 public radio frame using Person A's
+     * [AmateurRadioPublicCodec], strictly rejecting any encrypted OmniMesh frame (`msg_type != 0x80`).
+     */
+    public fun decodeAndVerifyInbound(
+        crypto: CryptoBackend,
+        rawFrame: ByteArray,
+    ): Result<PublicSignedRadioMessage> = runCatching { AmateurRadioPublicCodec.decodeAndVerify(crypto, rawFrame) }
+
+    private fun isEncryptedOmniMeshV1Envelope(raw: ByteArray): Boolean {
+        val headerLen = if (raw.size >= 3) raw[1].toInt() and 0xFF else -1
+        val msgType = if (raw.size >= 3) raw[2].toInt() and 0xFF else -1
+        val isEncryptedType =
+            msgType == ProtocolConstants.MSG_TYPE_DIRECT_MESSAGE ||
+                msgType == ProtocolConstants.MSG_TYPE_DELIVERY_RECEIPT
+        return headerLen == ProtocolConstants.V1_HEADER_LEN && isEncryptedType
+    }
+
     public companion object {
         public const val TRANSPORT_ID: String = "radio-audio"
 
         /** Reserved Phase 6 wire `msg_type` in `docs/protocol-spec.md` §3.1 (`0x80`). */
         public const val PUBLIC_SIGNED_MSG_TYPE: Int = 0x80
-        public const val MAX_PUBLIC_FRAME_BYTES: Int = 180
+        public const val MAX_PUBLIC_FRAME_BYTES: Int = 340
     }
 }

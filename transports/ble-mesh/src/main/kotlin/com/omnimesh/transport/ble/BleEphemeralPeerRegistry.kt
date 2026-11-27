@@ -109,7 +109,7 @@ public class BleEphemeralPeerRegistry(
         public const val EPHEMERAL_ID_BYTES: Int = 8
         public const val DEFAULT_ROTATION_INTERVAL_MS: Long = 240_000L // 4 minutes
         public const val DEFAULT_MAX_CONNECTED_PEERS: Int = 6
-        public const val DEFAULT_MAX_FRAMES_PER_SECOND: Int = 5
+        public const val DEFAULT_MAX_FRAMES_PER_SECOND: Int = 20
         private const val RATE_WINDOW_MS: Long = 1_000L
 
         private val secureRandom = SecureRandom()
