@@ -23,21 +23,25 @@
 
 - **`B0.1` (Person B — BLOCKED on physical devices):** `adb devices -l` reported `0` attached phones on 2026-11-27. Created the test matrix and procedure in [ble-feasibility-spike.md](../docs/ble-feasibility-spike.md) and built an isolated on-device BLE feasibility probe (`app-android` `com.omnimesh.app.spike`, covering API 26–36 runtime permissions, `connectedDevice` foreground service, advertising with rotating ephemeral ID, `ScanFilter` discovery, GATT echo server, MTU negotiation, and `64B`/`180B`/`240B`/`512B` raw-frame ping/pong). Physical 2–3 phone measurements across vendors/OS tiers remain pending.
 - **GitHub Actions remote CI run (Pending push/PR):** `.github/workflows/ci.yml` is configured and all commands pass locally on `person-b/phase-0`; remote GitHub Actions execution is pending Person B pushing the branch / opening a PR.
-- **`A0.1` and `A0.2` (Person A — Not started):** Protocol spec (`docs/protocol-spec.md`), wire format/Protobuf/golden vectors, `Transport` contract + conformance spec, storage contracts (`MessageStore`, `QueueStore`, `SeenCache`, `ContactStore`), and `KeyStore` contract are pending Person A.
-- **`AB0.1` and `AB0.2` (Joint — Partially prepared by B):** Person B prepared Android/BLE/UI/consent/wipe threat-model & spec inputs and contract handoff checklist in [phase-0-b-review-notes.md](../docs/phase-0-b-review-notes.md). Joint pairing, all five contract approvals, physical BLE spike evidence, golden vectors, and passing remote CI remain pending before Phase 1 can begin.
+- **`A0.1` and `A0.2` (Person A — reviewed by Person B on `nitinmehra09/OmniMesh` `person-a/phase-0-contracts` `9e94ee9`):**
+  - Person B independently verified `docs/vectors/verify_vectors.py` (`ALL CHECKS PASSED`) and built `9e94ee9` locally on Person B's machine (`ktlintCheck` PASSED, `detekt` PASSED, **20/20 tests PASSED**, `:app-android:assembleDebug` PASSED). Both contributors have now confirmed building and running the combined project.
+  - Person B recorded acceptance of all 7 answers to `MessagingService` open questions (`docs/contracts/messaging-service.md` §4), answers to Person A's remaining `AB0.1` open items, and 6 specific pre-freeze alignment fixes for Person A in [phase-0-b-review-notes.md](../docs/phase-0-b-review-notes.md).
+- **`AB0.1` and `AB0.2` (Joint — Both reviews exchanged; awaiting 6 alignment fixes, `B0.1` physical phone results, dual contract freeze, and passing remote CI):**
+  - Remaining before `AB0.2` can close Phase 0:
+    1. Person A resolves the 6 alignment catches in [phase-0-b-review-notes.md](../docs/phase-0-b-review-notes.md) §1.3 (`localDisplayName`, `isRead`/`markConversationRead`, `acknowledgeKeyChange`, delivery timestamps, doc-vs-Kotlin code block sync, `protocol-spec.md` §7.2 draft aside cleanup) and merges `person-a/phase-0-contracts` with passing GitHub Actions CI.
+    2. Person B runs `B0.1` on 2–3 physical Android phones and confirms final `CANONICAL_FRAG_PAYLOAD_BYTES` (`448` B vs `200` B).
+    3. Both contributors record dual approval on all five contracts (`Wire format`, `Transport`, `MessagingService`, `Storage interfaces`, `KeyStore`).
 
 ## Next Up & Handoffs
 
-1. **Person B (immediate local/device follow-up):**
-   - Review and push branch `person-b/phase-0` (and open a PR) to trigger and verify the remote GitHub Actions CI run.
+1. **Person B (immediate follow-up):**
+   - Review/commit/push the `AB0.1` review update on `person-b/phase-0` (or share [phase-0-b-review-notes.md](../docs/phase-0-b-review-notes.md) with Person A) and sync `main` once Person A's PR merges.
    - Connect 2–3 physical Android phones across vendors/OS tiers (targeting API 26–30, API 31–33, and API 34+), install `app-android-debug.apk`, run the built-in `B0.1` BLE Feasibility Spike Probe, and fill in [ble-feasibility-spike.md](../docs/ble-feasibility-spike.md).
-2. **Handoff to Person A (`A0.1`, `A0.2`, and `AB0.1` prep):**
-   - Review Person B's `MessagingService` draft and open questions in [messaging-service.md](../docs/contracts/messaging-service.md) and [phase-0-b-review-notes.md](../docs/phase-0-b-review-notes.md).
-   - Draft `A0.1` (`docs/protocol-spec.md`, wire format/Protobuf/golden vectors, `Transport` contract) and `A0.2` (storage & `KeyStore` contracts).
-   - Confirm `./gradlew ktlintCheck detekt :core:test :simulator:test :transports:internet-nostr:test :transports:ble-mesh:testDebugUnitTest :app-android:testDebugUnitTest :app-android:assembleDebug` runs and passes on Person A's machine.
-3. **Both (`AB0.1` and `AB0.2`):**
-   - Pair on `docs/protocol-spec.md` and `docs/threat-model.md` incorporating `B0.1` physical phone findings.
-   - Approve and freeze all five contracts (`Wire format`, `Transport`, `MessagingService`, `Storage interfaces`, `KeyStore`), confirm passing CI on GitHub, and then activate Phase 1.
+2. **Handoff to Person A (`AB0.1` fixes -> `AB0.2` freeze):**
+   - Apply the 6 alignment fixes in [phase-0-b-review-notes.md](../docs/phase-0-b-review-notes.md) §1.3 and note Person B's approvals in §1.2 & §1.4 (`om1-bridge` separation, default seed Nostr relays, Room `2.8.5` + KSP + `SupportOpenHelperFactory`, JVM + instrumented test split).
+   - Merge `person-a/phase-0-contracts` to `main` with green GitHub Actions CI.
+3. **Both (`AB0.2` gate):**
+   - Confirm `B0.1` physical findings (and regenerate vectors only if `CANONICAL_FRAG_PAYLOAD_BYTES` changes), record dual approval on all five contracts, confirm green CI, and activate **Phase 1**.
 
 ## Closed Planning Questions
 
@@ -66,4 +70,5 @@ These entries record accepted decisions. The build plan tracks the work to speci
 
 - Use Phase 0 to specify exact interoperable values where the brief gives starting values, including header bytes, crypto construction, Nostr recipient discovery, relay bounds, and golden vectors. Freeze them with both contributors' approval.
 - Record task completion with its verification evidence and next handoff. A recorded decision and a passed build milestone have separate status.
-- **2026-11-27 (Person B session on `person-b/phase-0`):** Completed `B0.2` locally, prepared `B0.1` spike documentation + on-device probe (blocked on physical phones), and prepared Person B's `AB0.1`/`AB0.2` review notes. No push or merge performed.
+- **2026-11-27 (Person B session on `person-b/phase-0`):** Completed `B0.2` locally, prepared `B0.1` spike documentation + on-device probe (blocked on physical phones), and prepared Person B's `AB0.1`/`AB0.2` review notes.
+- **2026-11-27 (Person B `AB0.1` review of Person A's `9e94ee9` on `person-b/phase-0`):** Independently verified Person A's golden vectors (`verify_vectors.py` PASSED) and full Gradle build of `9e94ee9` (20/20 tests, ktlint, detekt, debug APK PASSED). Recorded acceptance of all 7 `MessagingService` answers + 6 pre-freeze alignment catches for Person A in `docs/phase-0-b-review-notes.md`. Added shared pure-Kotlin `MessagingServiceContractRules` (with `GV-05` fingerprint normalization, `3,584`-byte chat cap, `omnimesh://c/v1/` URI, `wss://` relay validation) and aligned `BleSpikeConfig` / `docs/ble-feasibility-spike.md` to test `232 B` and `480 B` candidate wire frame sizes (`17/17` tests, ktlint, detekt, and `:app-android:assembleDebug` PASSED on `person-b/phase-0`). No push or merge performed.

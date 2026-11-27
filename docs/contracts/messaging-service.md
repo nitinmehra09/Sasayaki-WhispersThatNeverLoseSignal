@@ -93,14 +93,14 @@ All commands are `suspend` functions returning `ServiceResult<T>` (`Success(valu
 
 ---
 
-## 4. Open Questions & Handoff Items for Person A (`AB0.1` / `AB0.2`)
+## 4. Resolved Alignment Decisions (`AB0.1` with Person A)
 
-Before freezing this contract in `AB0.2`, Person A should review and confirm:
+All 7 open questions were answered by Person A in `docs/phase-0-a-review-notes.md` §2 and accepted by Person B (`docs/phase-0-b-review-notes.md` §1.2), pending final `AB0.2` freeze:
 
-1. **ID & Key Representations:** Does `A0.1` prefer lowercase hex strings for `MessageId` (128-bit = 32 hex chars), `ContactId`, `keyId`, and Ed25519/X25519 public keys at the `MessagingService` boundary, or opaque `ByteArray` wrappers? (Current draft uses typed Kotlin `value class` wrappers around canonical strings for easy Compose stability and serialization.)
-2. **Static QR Contact Card Format:** Exact URI/CBOR/Protobuf/JSON payload format for `IdentitySummary.contactCardPayload` and `importContactCard(cardPayload)` (including version, `keyId`, Ed25519 key, X25519 key, and display name).
-3. **Short Fingerprint Format:** Exact hash input and display grouping (e.g., first 60 bits of SHA-256 over `ed25519 || x25519` rendered as 12–15 digits or 5 hex/word groups) so UI verification matches core's `markContactVerified` check.
-4. **Max Plaintext Message Length:** Exact UTF-8 byte cap corresponding to the nominal 4 KB wire limit after header, Protobuf framing, signature, padding bucket, and AEAD overhead (`MessageFailureReason.MESSAGE_TOO_LARGE`).
-5. **Sent → SentUnconfirmed Transition Rule:** Exact timeout or transport property (e.g., receipt wait duration vs one-way transport hint) that transitions `DeliveryState.Sent` to `DeliveryState.SentUnconfirmed`.
-6. **Auto-Off Timer Ownership:** Should the optional Internet Mode auto-off timer (`autoOffDurationMillis`) be enforced inside `core` (using a testable clock) or scheduled by the Android foreground service calling `disableInternetImmediately()`?
-7. **Post-Wipe Recovery Behavior:** After `WipeState.COMPLETED`, should the app require a fresh `start()` call to generate a brand-new identity, or exit/recreate the process?
+1. **ID & Key Representations:** Keep typed lowercase-hex `value class` wrappers at the `MessagingService` boundary (`MessageId` = 32 hex chars, `ContactId` = 64 hex chars Ed25519 pubkey, `keyId` = 16 hex chars, Ed25519/X25519 pubkeys = 64 hex chars); internal wire/crypto/storage layers use immutable `Bytes`.
+2. **Static QR Contact Card Format:** `omnimesh://c/v1/<Base64UrlNoPadding(ContactCard Protobuf bytes)>` (`card_version = 1`, `display_name` 1..64 UTF-8 bytes, 32B `ed25519_pk`, 32B `x25519_pk`, 8B `key_id`).
+3. **Short Fingerprint Format:** First 15 bytes (120 bits) of `SHA-256("omnimesh.v1.fingerprint" || ed25519_pk || x25519_pk)` formatted as 6 groups of 5 uppercase hex chars (`XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX`), normalized for case/whitespace/hyphens before constant-time comparison.
+4. **Max Plaintext Message Length:** `MAX_CHAT_TEXT_BYTES = 3,584` UTF-8 bytes (guarantees `InnerMessage <= 4,091` B inside the `4,096`-byte padding bucket).
+5. **`Sent -> SentUnconfirmed` Transition Rule:** Triggered when `TransportCost.isOneWay == true` OR `60_000` ms (60 seconds) elapse after send without a verified `DELIVERY_RECEIPT` (retries continue until expiry or `Delivered`).
+6. **Auto-Off Timer Ownership:** Enforced inside `:core` via injectable `Clock` and persisted `autoOffAtEpochMillis` in `SettingsStore`; Android foreground service keeps the process alive and invokes `disableInternetImmediately()` on notification `"Turn off"` action tap.
+7. **Post-Wipe Recovery Behavior:** After `WipeState.Completed` (`localIdentity == null`), calling `start()` cleanly provisions a fresh Android Keystore wrapping key, fresh SQLCipher DB key, and fresh identity without requiring a process kill/crash.
