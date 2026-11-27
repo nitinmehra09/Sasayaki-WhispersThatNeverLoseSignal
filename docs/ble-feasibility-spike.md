@@ -54,8 +54,9 @@ Test raw opaque byte frames (no OmniMesh protocol envelope yet) using the spike 
 | --- | --- | --- |
 | Negotiated ATT MTU | Observed `onMtuChanged` value (default 23 vs requested 517; usable payload = `MTU - 3`) across all phone pairs | Pending |
 | Small raw frame (64 bytes) | Round-trip latency (ms) and success rate over 20 frames (Central → Peripheral write, Peripheral → Central notify/echo) | Pending |
-| Typical single-fragment frame (180 bytes & 240 bytes) | Success rate over 20 frames; confirm safe default `maxPayloadBytes` to propose for `Transport` | Pending |
-| Larger raw frame (512 bytes) | Whether single GATT write/notify succeeds or requires application-level chunking / L2CAP CoC evaluation | Pending |
+| Fallback wire frame (232 bytes = 32 B header + 200 B payload) | Success rate & RTT over 20 frames; verifies whether fallback `CANONICAL_FRAG_PAYLOAD_BYTES = 200` works across all API tiers | Pending |
+| Canonical v1 max wire frame (480 bytes = 32 B header + 448 B payload) | Success rate & RTT over 20 frames; confirms whether `CANONICAL_FRAG_PAYLOAD_BYTES = 448` fits single GATT write/notify (`MTU >= 483`) without link-layer sub-chunking | Pending |
+| Max GATT attribute stress frame (512 bytes) | Whether single 512 B GATT write/notify succeeds reliably across all tested OEMs | Pending |
 | Concurrent bi-directional traffic | Simultaneous A → B and B → A raw frame sends without GATT status 133 (`GATT_ERROR`) or dropped notifications | Pending |
 | Connection stability & reconnect | Disconnect/reconnect recovery count and observed Android GATT error codes (`133`, `8`, `19`, `22`) | Pending |
 
@@ -79,7 +80,7 @@ Test raw opaque byte frames (no OmniMesh protocol envelope yet) using the spike 
 2. Open **OmniMesh** and tap **Open BLE Feasibility Spike (B0.1)**.
 3. Grant the version-appropriate Bluetooth/location/notification permissions and note each OS prompt.
 4. Start the **Connected-Device Spike Service**, enable **Advertise + GATT Server** on all test phones, and start **Scan**.
-5. Select a discovered peer, request MTU (`517`), send `64 B`, `180 B`, `240 B`, and `512 B` test ping frames, and confirm bidirectional echo receipts in the live log.
+5. Select a discovered peer, request MTU (`517`), send `64 B`, `232 B`, `480 B`, and `512 B` test ping frames, and confirm bidirectional echo receipts in the live log.
 6. Lock phone screens for 10+ minutes (with Airplane Mode ON + Bluetooth ON) and re-verify discovery and raw-frame exchange.
 7. Fill in the tables in Sections 2–3 above and summarize recommended bounds in Section 5 below for `AB0.1` pairing.
 

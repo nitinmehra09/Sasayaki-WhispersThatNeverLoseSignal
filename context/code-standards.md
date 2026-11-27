@@ -20,6 +20,7 @@ Run from the repository root with JDK 21:
 - Check style (ktlint): `./gradlew ktlintCheck --no-daemon`
 - Run static analysis (detekt): `./gradlew detekt --no-daemon`
 - Run all JVM unit, Kotest property, and Robolectric unit tests: `./gradlew :core:test :simulator:test :transports:internet-nostr:test :transports:ble-mesh:testDebugUnitTest :app-android:testDebugUnitTest --no-daemon`
+  - *Windows note:* If your Windows username contains spaces, Robolectric 4.16's native runtime URL-encodes spaces under `~/.m2`; pass `-Duser.home=<8.3-short-path>` when running Android unit tests.
 - Assemble Android debug APK: `./gradlew :app-android:assembleDebug --no-daemon`
 
 ## Data and Storage

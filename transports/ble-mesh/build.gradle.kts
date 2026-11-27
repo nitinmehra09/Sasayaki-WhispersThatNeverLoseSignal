@@ -24,7 +24,11 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.core)
 
+    testImplementation(project(":simulator"))
     testImplementation(libs.junit4)
+    testImplementation(libs.kotest.property)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

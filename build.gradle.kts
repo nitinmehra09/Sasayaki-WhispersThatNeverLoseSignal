@@ -6,12 +6,16 @@ plugins {
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.ksp) apply false
     alias(libs.plugins.ktlint) apply false
     alias(libs.plugins.detekt) apply false
 }
 
 subprojects {
     val configureLinters: () -> Unit = {
+        val isAndroidModule =
+            pluginManager.hasPlugin("com.android.application") ||
+                pluginManager.hasPlugin("com.android.library")
         if (!pluginManager.hasPlugin("org.jlleitschuh.gradle.ktlint")) {
             apply(plugin = "org.jlleitschuh.gradle.ktlint")
         }
@@ -20,7 +24,7 @@ subprojects {
         }
 
         extensions.configure<KtlintExtension> {
-            android.set(project.path == ":app-android" || project.path == ":transports:ble-mesh")
+            android.set(isAndroidModule)
             ignoreFailures.set(false)
             filter {
                 exclude("**/generated/**")

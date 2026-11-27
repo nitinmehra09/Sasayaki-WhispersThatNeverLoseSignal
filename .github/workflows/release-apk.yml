@@ -1,0 +1,59 @@
+name: OmniMesh Staged Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_label:
+        description: "Release tag or label (e.g., v0.1.0-alpha.1)"
+        required: true
+        default: "v0.1.0-alpha.1"
+
+jobs:
+  release-apk:
+    name: Build Release APK & SHA-256 Checksums
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run full lint, detekt, and tests before packaging
+        run: >
+          ./gradlew ktlintCheck detekt
+          :core:test :simulator:test :transports:internet-nostr:test
+          :transports:ble-mesh:testDebugUnitTest :transports:sneakernet:testDebugUnitTest
+          :transports:qr-optical:testDebugUnitTest :transports:nfc:testDebugUnitTest
+          :transports:wifi:testDebugUnitTest :transports:audio-ultrasonic:testDebugUnitTest
+          :transports:lora-bridge:testDebugUnitTest :transports:radio-audio:testDebugUnitTest
+          :app-android:testDebugUnitTest --no-daemon
+
+      - name: Assemble release APK
+        run: ./gradlew :app-android:assembleRelease --no-daemon
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd app-android/build/outputs/apk/release
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload release APK and SHA-256 checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnimesh-release-${{ inputs.release_label }}
+          path: |
+            app-android/build/outputs/apk/release/*.apk
+            app-android/build/outputs/apk/release/SHA256SUMS.txt
+          if-no-files-found: error

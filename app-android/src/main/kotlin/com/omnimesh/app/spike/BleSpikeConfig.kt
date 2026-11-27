@@ -18,7 +18,15 @@ public object BleSpikeConfig {
     public const val REQUESTED_MTU: Int = 517
     public const val DEFAULT_MTU: Int = 23
     public const val EPHEMERAL_ID_BYTES: Int = 8
-    public val TEST_PAYLOAD_SIZES: List<Int> = listOf(64, 180, 240, 512)
+
+    /**
+     * Probe sizes aligned with `protocol-spec.md` §2 & §10:
+     * - `64` B: minimal heartbeat sanity check
+     * - `232` B: fallback wire frame (`32` B header + `200` B payload, fits 247 B ATT MTU)
+     * - `480` B: canonical Phase 1 max wire frame (`32` B header + `448` B payload, fits 517 B ATT MTU)
+     * - `512` B: GATT max single-attribute stress check
+     */
+    public val TEST_PAYLOAD_SIZES: List<Int> = listOf(64, 232, 480, 512)
 
     private val FRAME_MAGIC: ByteArray = byteArrayOf(0x4F, 0x4D, 0x53, 0x50) // "OMSP"
     private const val HEADER_SIZE_BYTES: Int = 8

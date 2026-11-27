@@ -39,8 +39,22 @@ jobs:
       - name: Run detekt
         run: ./gradlew detekt --no-daemon
 
-      - name: Run unit, property, and Robolectric tests
-        run: ./gradlew :core:test :simulator:test :transports:internet-nostr:test :transports:ble-mesh:testDebugUnitTest :app-android:testDebugUnitTest --no-daemon
+      - name: Run unit, property, and Robolectric tests across all modules
+        run: >
+          ./gradlew
+          :core:test
+          :simulator:test
+          :transports:internet-nostr:test
+          :transports:ble-mesh:testDebugUnitTest
+          :transports:sneakernet:testDebugUnitTest
+          :transports:qr-optical:testDebugUnitTest
+          :transports:nfc:testDebugUnitTest
+          :transports:wifi:testDebugUnitTest
+          :transports:audio-ultrasonic:testDebugUnitTest
+          :transports:lora-bridge:testDebugUnitTest
+          :transports:radio-audio:testDebugUnitTest
+          :app-android:testDebugUnitTest
+          --no-daemon
 
       - name: Assemble Android debug APK
         run: ./gradlew :app-android:assembleDebug --no-daemon
