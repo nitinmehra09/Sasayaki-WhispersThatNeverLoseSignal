@@ -28,6 +28,7 @@ import com.omnimesh.app.spike.BleSpikeScreen
 import com.omnimesh.app.ui.components.BridgeOptInDisclosureDialog
 import com.omnimesh.app.ui.components.InternetFirstUseDisclosureDialog
 import com.omnimesh.app.ui.components.OmniMeshTopBar
+import com.omnimesh.app.ui.components.OnboardingDialog
 import com.omnimesh.app.ui.components.PanicWipeCountdownDialog
 import com.omnimesh.app.ui.components.TransportStatusBanner
 import com.omnimesh.app.ui.components.WipedStateScreen
@@ -35,6 +36,7 @@ import com.omnimesh.app.ui.screens.ChatListScreen
 import com.omnimesh.app.ui.screens.ChatThreadScreen
 import com.omnimesh.app.ui.screens.ContactsScreen
 import com.omnimesh.app.ui.screens.SettingsScreen
+import com.omnimesh.app.ui.screens.TransportsHubScreen
 import com.omnimesh.app.ui.theme.OmniMeshTheme
 import com.omnimesh.core.service.ContactRecord
 import com.omnimesh.core.service.ConversationSummary
@@ -55,6 +57,7 @@ private enum class MainTab(
 ) {
     CHATS("Chats"),
     CONTACTS("Contacts"),
+    TRANSPORTS("Pipes"),
     SETTINGS("Settings"),
 }
 
@@ -82,6 +85,7 @@ public fun OmniMeshApp(
     var activeChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var showBleSpike by rememberSaveable { mutableStateOf(false) }
     var showWipeCountdown by rememberSaveable { mutableStateOf(false) }
+    var showOnboarding by rememberSaveable { mutableStateOf(false) }
     var pendingInternetRequest by remember { mutableStateOf<Pair<InternetMode, Long?>?>(null) }
     var activeDisclosure by remember { mutableStateOf<DisclosureType?>(null) }
     var previousInternetActive by remember { mutableStateOf<Boolean?>(null) }
@@ -128,7 +132,11 @@ public fun OmniMeshApp(
                     onRequestModeChange = { mode, duration -> requestModeChange(mode, duration, false, false) },
                     onTriggerWipe = { showWipeCountdown = true },
                     onOpenBleSpike = { showBleSpike = true },
+                    onOpenOnboarding = { showOnboarding = true },
                 )
+        }
+        if (showOnboarding) {
+            OnboardingDialog(onDismiss = { showOnboarding = false })
         }
         OmniMeshModalDialogs(
             showWipeCountdown = showWipeCountdown,
@@ -191,6 +199,7 @@ private fun OmniMeshMainScaffold(
     onRequestModeChange: (InternetMode, Long?) -> Unit,
     onTriggerWipe: () -> Unit,
     onOpenBleSpike: () -> Unit,
+    onOpenOnboarding: () -> Unit,
 ) {
     val openContact = activeChatId?.let { id -> snapshot.contacts.firstOrNull { it.id.value == id } }
     Scaffold(
@@ -255,6 +264,7 @@ private fun OmniMeshMainScaffold(
                     onOpenChat = onOpenChat,
                     onRequestModeChange = onRequestModeChange,
                     onOpenBleSpike = onOpenBleSpike,
+                    onOpenOnboarding = onOpenOnboarding,
                 )
             }
         }
@@ -299,6 +309,7 @@ private fun TabContentRoute(
     onOpenChat: (String?) -> Unit,
     onRequestModeChange: (InternetMode, Long?) -> Unit,
     onOpenBleSpike: () -> Unit,
+    onOpenOnboarding: () -> Unit,
 ) {
     when (selectedTab) {
         MainTab.CHATS ->
@@ -335,6 +346,11 @@ private fun TabContentRoute(
                     }
                 },
                 onSimulateKeyChange = { id -> scope.launch { fakeService?.simulateContactKeyChange(id) } },
+            )
+        MainTab.TRANSPORTS ->
+            TransportsHubScreen(
+                consent = snapshot.internetConsent,
+                onOpenOnboarding = onOpenOnboarding,
             )
         MainTab.SETTINGS ->
             SettingsScreen(

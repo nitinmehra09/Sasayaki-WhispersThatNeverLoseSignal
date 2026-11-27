@@ -21,12 +21,32 @@ android {
                 .get()
                 .toInt()
         versionCode = 1
-        versionName = "0.1.0-pre-freeze"
+        versionName = "0.2.0-pre-gate"
+    }
+
+    signingConfigs {
+        create("releaseEnv") {
+            val storePath = System.getenv("OMNIMESH_KEYSTORE_PATH")
+            if (!storePath.isNullOrBlank()) {
+                storeFile = file(storePath)
+                storePassword = System.getenv("OMNIMESH_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("OMNIMESH_KEY_ALIAS")
+                keyPassword = System.getenv("OMNIMESH_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            if (!System.getenv("OMNIMESH_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("releaseEnv")
+            }
         }
     }
 
@@ -50,6 +70,13 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":transports:ble-mesh"))
     implementation(project(":transports:internet-nostr"))
+    implementation(project(":transports:sneakernet"))
+    implementation(project(":transports:qr-optical"))
+    implementation(project(":transports:nfc"))
+    implementation(project(":transports:wifi"))
+    implementation(project(":transports:audio-ultrasonic"))
+    implementation(project(":transports:lora-bridge"))
+    implementation(project(":transports:radio-audio"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

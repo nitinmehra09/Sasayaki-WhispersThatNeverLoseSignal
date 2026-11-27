@@ -41,6 +41,21 @@
     - `detekt` across all 5 modules: **PASSED** (0 issues)
     - Unit, Kotest property, and Robolectric tests: **31/31 PASSED** (`:core:test` 8/8; `:transports:ble-mesh:testDebugUnitTest` 9/9 including Kotest MTU property tests + `TC-01`..`TC-10`; `:app-android:testDebugUnitTest` 12/12 including `FakeMessagingServiceTest` & Robolectric SDK 36 `MeshForegroundServiceRobolectricTest`; `:transports:internet-nostr:test` 1/1; `:simulator:test` 1/1)
     - `:app-android:assembleDebug`: **PASSED** (`app-android-debug.apk` built)
+- **Pre-Gate Independent Phases 2–8 Scaffolds & UI (Person B, branch `person-b/phases-2-8-independent` — explicitly built ahead of phase gates at contributor's request for Person A's later review; Phase 0 remains ACTIVE and no later phase gates are marked passed):**
+  - **Phase 2 (`:transports:sneakernet`, `:transports:qr-optical`, `:transports:nfc`):** SAF `.omb` file picker export/import adapter with magic/16 MiB pre-validation (`SneakernetStorageAdapter`), animated QR progress/resume + dropped-frame session controller (`AnimatedQrTransferController`), and `< 1 KB` NDEF contact exchange adapter with static QR fallback (`NfcContactExchangeAdapter`).
+  - **Phase 3 (`:transports:wifi`, `app-ios/`):** Android Wi-Fi Direct/Aware capability detection, BLE-to-Wi-Fi upgrade & resumable chunk-bitmap tracker, image downscaling & large-transfer guard (`WifiUpgradeCoordinator`), plus native SwiftPM/SwiftUI starter package (`app-ios/Package.swift`, `OmniMeshModels.swift`, `OmniMeshRootView.swift`, `OmniMeshIOSCoreTests.swift` — awaiting macOS `swift test`).
+  - **Phase 4 (`:transports:audio-ultrasonic`):** Experimental `<= 64 B` ultrasonic audio adapter with volume/noise calibration, retry budget, and `EXPERIMENTAL` labeling (`UltrasonicAudioAdapter`).
+  - **Phase 5 (`:transports:lora-bridge`):** Meshtastic phone bridge controller with mandatory legal region gate (`IN_865`/`EU_868`/`US_915`/etc.), `<= 200 B` narrow-link packet cap, RSSI/SNR telemetry, and airtime duty-cycle warning (`MeshtasticBridgeAdapter`).
+  - **Phase 6 (`:transports:radio-audio`):** Receive-first acoustic radio adapter requiring a licensed callsign + explicit authorization to transmit, strictly rejecting encrypted payloads, with separate Amber `"PUBLIC, not encrypted"` banner (`RadioPublicAudioAdapter`).
+  - **Phase 7 (`SatelliteProfileController`):** OS (`TRANSPORT_SATELLITE` on API 35+) / manual slow-link profile disabling bridging and large transfers, setting `256 B` tiny-message cap & `90 s` timeout, and honoring global `InternetMode` opt-in.
+  - **Phase 8 (`BatteryDutyCyclePolicy`, `TransportsHubScreen`, `OnboardingDialog`, release packaging):** Adaptive BLE duty-cycle tiers + `< 20%` unplugged bridge pause, unified `Pipes` tab UI with accessibility semantics & experimental/unaudited onboarding notice, R8 `proguard-rules.pro`, `.github/workflows/release-apk.yml` (release APK + SHA-256 checksums), and [release-checklist.md](../docs/release-checklist.md).
+  - **Local verification passed on `person-b/phases-2-8-independent` (2026-11-27, JDK 21.0.10, Android SDK 36):**
+    - `ktlintCheck` across all 12 Gradle modules: **PASSED**
+    - `detekt` across all 12 Gradle modules: **PASSED** (0 issues)
+    - Unit, Kotest property, and Robolectric tests across all 12 Gradle modules: **42/42 PASSED** (`:core` 8, `:app-android` 14, `:transports:ble-mesh` 9, `:transports:sneakernet` 2, `:transports:nfc` 2, `:transports:wifi` 2, `:transports:qr-optical` 1, `:transports:audio-ultrasonic` 1, `:transports:lora-bridge` 1, `:transports:radio-audio` 1, `:transports:internet-nostr` 1, `:simulator` 1)
+    - `:app-android:assembleDebug`: **PASSED**
+    - `:app-android:assembleRelease` (R8 minification, resource shrinking, `lintVitalRelease`): **PASSED**
+    - *Pending external/hardware checks:* macOS `swift test` for `app-ios/`, physical phones (`B0.1`/`AB1.2`), LoRa/radio hardware field tests, Person A's core codecs & contracts, and independent Phase 8 security audit.
 
 ## Next Up & Handoffs
 
