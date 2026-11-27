@@ -52,6 +52,30 @@
     - `:app-android:assembleDebug`: **PASSED** (`app-android-debug.apk` built)
     - `:app-android:assembleRelease` (R8 minification + resource shrinking + `lintVitalRelease` with Room, SQLCipher, LazySodium, JNA, secp256k1, OkHttp, Compose): **PASSED** (`app-android-release-unsigned.apk` built)
     - `python docs/vectors/verify_vectors.py`: **PASSED**
+- **Unified 12-module final build & `AB1.1` resolution (branch `integration/final-unified-build` off `main` `82f09ed`):**
+  - **Merged Person A `894e1bc` hardening & bug fixes onto `origin/main` (`82f09ed`):**
+    - `NfcContactPayloadCodec` (Phase 2 pure-Kotlin `< 1 KB` NDEF RTD-URI contact codec), hardened `LtFountainCodec` frame bounds against OOM/DoS, `MeshRouter` blocked-sender no-relay fix + auto-off transport shutdown, `OutboundTransportDispatcher` multi-hop fan-out fix (`.count { ... } > 0` instead of short-circuit `.any`), lazy `secp256k1` init in `NostrEventCodec`, Phase 8 `AndroidKeyStoreManager.rotateIdentityAndSignStatement` persisting up to 4 retired X25519 keys across restarts, `AndroidDataLayerFactory`, `SecurityAndFuzzingTest` (6 tests), `MeshStressSimulationTest` (2 tests), and Phase 3/8 docs ([later-phases-protocol-extensions.md](../docs/later-phases-protocol-extensions.md), [core-sharing-and-v1-freeze.md](../docs/core-sharing-and-v1-freeze.md), [crypto-review-checklist.md](../docs/crypto-review-checklist.md)).
+  - **Resolved ALL `AB1.1` security cross-review findings ([phase-1-b-security-cross-review.md](../docs/phase-1-b-security-cross-review.md)):**
+    - **Finding 1 (preserved):** `RoomQueueStore` composite 17-byte relay key fix verified.
+    - **Finding 2 (resolved):** `@Volatile` on `NostrTransport.config` and `profile` + generation-guarded `RelayListener`.
+    - **Finding 3 (resolved):** Persistent `localDisplayName` in `AppSettings`/`AppSettingsEntity`/`RoomSettingsStore`, persistent `isRead`/`markConversationRead`/`observeUnreadCounts` and `observePendingCountsByPeer` in `MessageStore`/`MessageEntity`/`RoomMessageStore`/`CoreMessagingService`, verified across Room DB close/reopen in `AndroidPersistenceAndWipeTest`.
+  - **Resolved real-device runtime & CI gaps:**
+    - Added missing `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` (required for opt-in Nostr on real Android devices) plus optional `android.permission.NFC` (`required="false"`) to `app-android/src/main/AndroidManifest.xml`.
+    - Added 30-second periodic background maintenance tick in `MeshForegroundService` calling `AndroidOmniMeshService.processDueQueueAndTimers()` so DTN retries and Internet auto-off timers execute while backgrounded, and exposed `rotateIdentityAndSignStatement(...)` on `AndroidOmniMeshService`.
+    - Hardened `.github/workflows/ci.yml` and `.github/workflows/release-apk.yml` with `--max-workers=1` for Detekt 2.0.0-alpha.4 stability and added `python3 docs/vectors/verify_vectors.py` to CI.
+  - **Full 12-module unified verification (2026-11-27, JDK 21.0.10, Android SDK 36):**
+    - `ktlintCheck` across all 12 Gradle modules: **PASSED**
+    - `detekt` across all 12 Gradle modules: **PASSED (0 issues)**
+    - All unit, Kotest property/fuzz, stress simulation, MockWebServer, shared conformance, and Robolectric full-stack integration tests across all 12 Gradle modules: **88/88 PASSED (0 failures, 0 errors, 0 skipped)**:
+      - `:core:test` **32/32** (`ContractAlignmentTest` 5, `GoldenVectorsAndCoreTest` 6, `Phases2To8CoreTest` 7, `SecurityAndFuzzingTest` 6, `CorePurityTest` 1, `MessagingServiceContractTest` 7)
+      - `:simulator:test` **9/9** (`LaterPhasesSimulationTest` 2, `MeshStressSimulationTest` 2, `SimulatorModuleTest` 1, `SimulatorScenariosTest` 4)
+      - `:transports:internet-nostr:test` **3/3** (`NostrTransportConformanceTest` 2, `NostrTransportModuleTest` 1)
+      - `:transports:ble-mesh:testDebugUnitTest` **11/11** (`BleLinkFrameCodecTest` 3, `BleMeshTransportModuleTest` 1, `BleRawFrameConformanceTest` 5, `BleSharedTransportConformanceTest` 2)
+      - `:app-android:testDebugUnitTest` **23/23** (`BleSpikeConfigTest` 5, `AndroidPersistenceAndWipeTest` 5, `FakeMessagingServiceTest` 3, `MainActivityRobolectricTest` 1, `MeshForegroundServiceRobolectricTest` 3, `RealAppIntegrationTest` 4, `SatelliteAndBatteryPolicyTest` 2)
+      - Phase 2–6 Android transport modules **10/10** (`:transports:sneakernet` 2, `:transports:nfc` 2, `:transports:wifi` 2, `:transports:qr-optical` 1, `:transports:audio-ultrasonic` 1, `:transports:lora-bridge` 1, `:transports:radio-audio` 1)
+    - `:app-android:assembleDebug`: **PASSED** (`app-android-debug.apk`, 29,936,998 bytes)
+    - `:app-android:assembleRelease` (R8 minification + resource shrinking + `lintVitalRelease`): **PASSED** (`app-android-release-unsigned.apk`, 18,022,003 bytes)
+    - `python docs/vectors/verify_vectors.py`: **PASSED**
 
 ## In Progress / Pending Verification (Hardware, External & Dual-Approval Gates)
 
@@ -69,8 +93,8 @@
 ## Open Items (`⚠ OPEN`)
 
 - `⚠ OPEN` (**Phase 0 / B0.1 → AB0.1 — Owner: B, then A & B**): Run the built-in BLE spike probe on 2–3 physical Android phones across tiers (API 26–30, API 31–33, API 34+) and confirm whether `CANONICAL_FRAG_PAYLOAD_BYTES` stays `448` B (`480` B frame) or drops to `200` B (`232` B frame). Regenerate golden vectors if adjusted before `AB0.2`.
-- `⚠ OPEN` (**Phase 0/1 / AB0.1 & AB1.1 — Owner: A**): Review Person B's `RoomQueueStore` relay-key fix on `person-b/integration-wiring`, add `@Volatile` on `NostrTransport.config`, and resolve the remaining storage persistence alignment items (`localDisplayName`, `isRead`/`markConversationRead`, `pendingOutboundCount`, delivery timestamps) from [phase-0-b-review-notes.md](../docs/phase-0-b-review-notes.md) §1.3 & [phase-1-b-security-cross-review.md](../docs/phase-1-b-security-cross-review.md).
-- `⚠ OPEN` (**Phase 0 / AB0.2 — Owner: A & B**): Confirm remote GitHub Actions CI ([ci.yml](../.github/workflows/ci.yml)) passes on the combined PR and record both contributors' approvals on all five contracts.
+- ~~`⚠ OPEN` (**Phase 0/1 / AB0.1 & AB1.1 — Owner: A**)~~ **RESOLVED on `integration/final-unified-build`**: Preserved Person B's `RoomQueueStore` relay-key fix, added `@Volatile` + generation guard on `NostrTransport`, and persisted `localDisplayName`, `isRead`/`markConversationRead`, and per-conversation `pendingOutboundCount` across Room DB restarts (`AndroidPersistenceAndWipeTest` 5/5).
+- `⚠ OPEN` (**Phase 0 / AB0.2 — Owner: A & B**): Confirm remote GitHub Actions CI ([ci.yml](../.github/workflows/ci.yml)) passes on the unified PR (`integration/final-unified-build` → `main`) and record both contributors' approvals on all five contracts.
 - `⚠ OPEN` (**Phase 1 / AB1.2 — Owner: B with A**): Execute the 3-phone physical airplane-mode relay acceptance test and record device models, Android versions, and outcomes.
 
 ## Next Up & Handoffs

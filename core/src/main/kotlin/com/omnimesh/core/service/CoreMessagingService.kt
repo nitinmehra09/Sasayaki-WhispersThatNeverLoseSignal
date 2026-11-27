@@ -27,12 +27,12 @@ import com.omnimesh.core.transport.TransportState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -67,7 +67,6 @@ public class CoreMessagingService(
         )
 
     private var displayName: String = initialDisplayName
-    private val unreadCounts = MutableStateFlow<Map<Bytes, Int>>(emptyMap())
     private val activeJobs = mutableListOf<Job>()
     private var started = false
 
@@ -95,6 +94,9 @@ public class CoreMessagingService(
     override suspend fun start(): ServiceResult<Unit> {
         if (started) return ServiceResult.Success(Unit)
         _wipeState.value = WipeState.Idle
+        settingsStore.getSettings().localDisplayName?.takeIf { it.isNotBlank() }?.let { savedName ->
+            displayName = savedName
+        }
         refreshLocalIdentity()
         router.runRestartRecovery()
         attachObservers()
@@ -117,8 +119,9 @@ public class CoreMessagingService(
 
     override suspend fun stop(): ServiceResult<Unit> {
         started = false
-        activeJobs.forEach { it.cancel() }
+        val jobs = activeJobs.toList()
         activeJobs.clear()
+        jobs.forEach { it.cancelAndJoin() }
         for (transport in transports) {
             transport.stop()
         }
@@ -131,6 +134,7 @@ public class CoreMessagingService(
             return ServiceResult.Failure(ServiceError.InvalidInput("Display name must be 1..64 UTF-8 bytes"))
         }
         this.displayName = trimmed
+        settingsStore.updateDisplayName(trimmed)
         val summary = refreshLocalIdentity()
         return ServiceResult.Success(summary)
     }
@@ -213,6 +217,9 @@ public class CoreMessagingService(
         contactId: ContactId,
         block: suspend (StoredContact) -> ServiceResult<T>,
     ): ServiceResult<T> {
+        if (_wipeState.value is WipeState.Completed) {
+            return ServiceResult.Failure(ServiceError.ServiceWiped)
+        }
         val pk = parseContactId(contactId)
         val existing = if (pk != null) contactStore.getByEd25519Pk(pk) else null
         return if (existing == null) {
@@ -300,11 +307,13 @@ public class CoreMessagingService(
         contactId: ContactId,
         body: String,
     ): ServiceResult<StoredContact> {
+        if (_wipeState.value is WipeState.Completed) {
+            return ServiceResult.Failure(ServiceError.ServiceWiped)
+        }
         val utf8Len = body.toByteArray(Charsets.UTF_8).size
         val pk = parseContactId(contactId)
         val contact = if (pk != null) contactStore.getByEd25519Pk(pk) else null
         return when {
-            _wipeState.value is WipeState.Completed -> ServiceResult.Failure(ServiceError.ServiceWiped)
             body.isBlank() -> ServiceResult.Failure(ServiceError.InvalidInput("Message body must not be blank"))
             utf8Len > ProtocolConstants.MAX_CHAT_TEXT_BYTES ->
                 ServiceResult.Failure(ServiceError.MessageTooLarge(utf8Len, ProtocolConstants.MAX_CHAT_TEXT_BYTES))
@@ -331,7 +340,7 @@ public class CoreMessagingService(
 
     override suspend fun markConversationRead(contactId: ContactId): ServiceResult<Unit> {
         val pk = parseContactId(contactId) ?: return ServiceResult.Failure(ServiceError.ContactNotFound(contactId))
-        unreadCounts.value = unreadCounts.value - pk
+        messageStore.markConversationRead(pk)
         return ServiceResult.Success(Unit)
     }
 
@@ -512,8 +521,9 @@ public class CoreMessagingService(
                 combine(
                     contactStore.observeContacts(),
                     messageStore.observeConversationsSummary(),
-                    unreadCounts,
-                ) { allContacts, latestMsgs, unreads ->
+                    messageStore.observeUnreadCounts(),
+                    messageStore.observePendingCountsByPeer(),
+                ) { allContacts, latestMsgs, unreads, pendings ->
                     val latestByPeer = latestMsgs.associateBy { it.conversationPeerEd25519Pk }
                     allContacts
                         .filter { it.trustState != ContactTrustState.BLOCKED }
@@ -524,7 +534,7 @@ public class CoreMessagingService(
                                 lastMessagePreview = latest?.text,
                                 lastActivityEpochMillis = latest?.timestamps?.createdAtMs,
                                 unreadCount = unreads[contact.ed25519Pk] ?: 0,
-                                pendingOutboundCount = 0,
+                                pendingOutboundCount = pendings[contact.ed25519Pk] ?: 0,
                             )
                         }.sortedByDescending { it.lastActivityEpochMillis ?: 0L }
                 }.collect { _conversations.value = it }
@@ -610,79 +620,79 @@ public class CoreMessagingService(
         }
 
     private fun parseContactId(contactId: ContactId): Bytes? = parseHexBytes(contactId.value)?.takeIf { it.size == 32 }
+}
 
-    private fun AppSettings.toConsentState(isShuttingDown: Boolean): InternetConsentState =
-        InternetConsentState(
-            mode = internetMode,
-            hasAcknowledgedFirstUseDisclosure = internetDisclosureAccepted,
-            hasAcknowledgedBridgeDisclosure = bridgeOptInAccepted,
-            autoOffAtEpochMillis = autoOffAtEpochMillis,
-            configuredRelays = nostrRelayUrls,
-            isShuttingDown = isShuttingDown,
-        )
+private fun AppSettings.toConsentState(isShuttingDown: Boolean): InternetConsentState =
+    InternetConsentState(
+        mode = internetMode,
+        hasAcknowledgedFirstUseDisclosure = internetDisclosureAccepted,
+        hasAcknowledgedBridgeDisclosure = bridgeOptInAccepted,
+        autoOffAtEpochMillis = autoOffAtEpochMillis,
+        configuredRelays = nostrRelayUrls,
+        isShuttingDown = isShuttingDown,
+    )
 
-    private fun StoredContact.toContactRecord(): ContactRecord {
-        val (verification, relation) =
-            when (trustState) {
-                ContactTrustState.UNKNOWN_REQUEST -> VerificationStatus.UNVERIFIED to ContactRelation.MESSAGE_REQUEST
-                ContactTrustState.UNVERIFIED -> VerificationStatus.UNVERIFIED to ContactRelation.CONTACT
-                ContactTrustState.VERIFIED -> VerificationStatus.VERIFIED to ContactRelation.CONTACT
-                ContactTrustState.KEY_CHANGED -> VerificationStatus.KEY_CHANGED to ContactRelation.CONTACT
-                ContactTrustState.BLOCKED -> VerificationStatus.UNVERIFIED to ContactRelation.BLOCKED
-            }
-        return ContactRecord(
-            id = ContactId(ed25519Pk.toHexLower()),
-            displayName = displayName,
-            ed25519PublicKeyHex = ed25519Pk.toHexLower(),
-            x25519PublicKeyHex = x25519Pk.toHexLower(),
-            keyId = keyId.toHexLower(),
-            fingerprint = fingerprint,
-            verificationStatus = verification,
-            relation = relation,
-            previousKeyId = previousKeyId?.toHexLower(),
-            addedAtEpochMillis = addedAtMs,
-            verifiedAtEpochMillis = verifiedAtMs,
-        )
-    }
+private fun StoredContact.toContactRecord(): ContactRecord {
+    val (verification, relation) =
+        when (trustState) {
+            ContactTrustState.UNKNOWN_REQUEST -> VerificationStatus.UNVERIFIED to ContactRelation.MESSAGE_REQUEST
+            ContactTrustState.UNVERIFIED -> VerificationStatus.UNVERIFIED to ContactRelation.CONTACT
+            ContactTrustState.VERIFIED -> VerificationStatus.VERIFIED to ContactRelation.CONTACT
+            ContactTrustState.KEY_CHANGED -> VerificationStatus.KEY_CHANGED to ContactRelation.CONTACT
+            ContactTrustState.BLOCKED -> VerificationStatus.UNVERIFIED to ContactRelation.BLOCKED
+        }
+    return ContactRecord(
+        id = ContactId(ed25519Pk.toHexLower()),
+        displayName = displayName,
+        ed25519PublicKeyHex = ed25519Pk.toHexLower(),
+        x25519PublicKeyHex = x25519Pk.toHexLower(),
+        keyId = keyId.toHexLower(),
+        fingerprint = fingerprint,
+        verificationStatus = verification,
+        relation = relation,
+        previousKeyId = previousKeyId?.toHexLower(),
+        addedAtEpochMillis = addedAtMs,
+        verifiedAtEpochMillis = verifiedAtMs,
+    )
+}
 
-    private fun StoredMessage.toChatMessage(
-        internetMode: InternetMode,
-        hasLocalPeer: Boolean,
-    ): ChatMessage {
-        val primaryTransport = transportsUsed.firstOrNull() ?: TransportKind.UNKNOWN
-        val state =
-            when (deliveryStatus) {
-                StoredDeliveryStatus.QUEUED ->
-                    if (direction == MessageDirection.OUTBOUND && internetMode == InternetMode.OFF && !hasLocalPeer) {
-                        DeliveryState.WaitingInternetOff
-                    } else {
-                        DeliveryState.Queued
-                    }
+private fun StoredMessage.toChatMessage(
+    internetMode: InternetMode,
+    hasLocalPeer: Boolean,
+): ChatMessage {
+    val primaryTransport = transportsUsed.firstOrNull() ?: TransportKind.UNKNOWN
+    val state =
+        when (deliveryStatus) {
+            StoredDeliveryStatus.QUEUED ->
+                if (direction == MessageDirection.OUTBOUND && internetMode == InternetMode.OFF && !hasLocalPeer) {
+                    DeliveryState.WaitingInternetOff
+                } else {
+                    DeliveryState.Queued
+                }
 
-                StoredDeliveryStatus.SENT -> DeliveryState.Sent(primaryTransport, timestamps.savedAtMs)
-                StoredDeliveryStatus.SENT_UNCONFIRMED ->
-                    DeliveryState.SentUnconfirmed(
-                        primaryTransport,
-                        timestamps.savedAtMs,
-                    )
+            StoredDeliveryStatus.SENT -> DeliveryState.Sent(primaryTransport, timestamps.savedAtMs)
+            StoredDeliveryStatus.SENT_UNCONFIRMED ->
+                DeliveryState.SentUnconfirmed(
+                    primaryTransport,
+                    timestamps.savedAtMs,
+                )
 
-                StoredDeliveryStatus.DELIVERED_CONFIRMED ->
-                    DeliveryState.Delivered(
-                        primaryTransport,
-                        timestamps.savedAtMs,
-                    )
+            StoredDeliveryStatus.DELIVERED_CONFIRMED ->
+                DeliveryState.Delivered(
+                    primaryTransport,
+                    timestamps.savedAtMs,
+                )
 
-                StoredDeliveryStatus.EXPIRED -> DeliveryState.Expired(timestamps.expiresAtMs)
-            }
-        return ChatMessage(
-            id = MessageId(msgId.toHexLower()),
-            contactId = ContactId(conversationPeerEd25519Pk.toHexLower()),
-            direction = direction,
-            body = text,
-            createdAtEpochMillis = timestamps.createdAtMs,
-            expiresAtEpochMillis = timestamps.expiresAtMs,
-            deliveryState = state,
-            transportsUsed = transportsUsed,
-        )
-    }
+            StoredDeliveryStatus.EXPIRED -> DeliveryState.Expired(timestamps.expiresAtMs)
+        }
+    return ChatMessage(
+        id = MessageId(msgId.toHexLower()),
+        contactId = ContactId(conversationPeerEd25519Pk.toHexLower()),
+        direction = direction,
+        body = text,
+        createdAtEpochMillis = timestamps.createdAtMs,
+        expiresAtEpochMillis = timestamps.expiresAtMs,
+        deliveryState = state,
+        transportsUsed = transportsUsed,
+    )
 }

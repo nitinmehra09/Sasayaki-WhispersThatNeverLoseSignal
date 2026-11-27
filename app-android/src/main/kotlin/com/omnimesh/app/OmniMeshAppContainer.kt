@@ -16,6 +16,7 @@ import com.omnimesh.core.crypto.CryptoBackend
 import com.omnimesh.core.crypto.KeyStore
 import com.omnimesh.core.crypto.OmniClock
 import com.omnimesh.core.crypto.SystemOmniClock
+import com.omnimesh.core.rotation.KeyRotationStatement
 import com.omnimesh.core.service.ChatMessage
 import com.omnimesh.core.service.ContactId
 import com.omnimesh.core.service.ContactRecord
@@ -167,6 +168,30 @@ public class AndroidOmniMeshService(
             }
         desiredLinkProfile = nextProfile
         activeSession?.nostrTransport?.setLinkProfile(nextProfile)
+    }
+
+    /**
+     * Runs a periodic DTN queue retry and Internet Mode auto-off expiration tick (called by
+     * [com.omnimesh.app.service.MeshForegroundService] so background retries and auto-off timers execute reliably).
+     */
+    public suspend fun processDueQueueAndTimers() {
+        val session = activeSession ?: return
+        session.coreService.router.processDueQueue()
+    }
+
+    /**
+     * Phase 8 local identity key rotation persisting the retired X25519 key for grace-period decryption
+     * and returning the dual-signed [KeyRotationStatement].
+     */
+    public suspend fun rotateIdentityAndSignStatement(
+        issuedAtMs: Long = dependencies.clock.nowWallMs(),
+        expiresAtMs: Long = issuedAtMs + KEY_ROTATION_VALIDITY_MS,
+    ): KeyRotationStatement? {
+        val session = activeSession ?: return null
+        val (_, statement) = session.keyStore.rotateIdentityAndSignStatement(issuedAtMs, expiresAtMs)
+        val currentName = _localIdentity.value?.displayName ?: dependencies.initialDisplayName
+        session.coreService.setDisplayName(currentName)
+        return statement
     }
 
     @Suppress("TooGenericExceptionCaught")
@@ -419,5 +444,9 @@ public class AndroidOmniMeshService(
             core == null -> ServiceResult.Failure(ServiceError.StorageFailure("MessagingService not started"))
             else -> block(core)
         }
+    }
+
+    private companion object {
+        const val KEY_ROTATION_VALIDITY_MS: Long = 30L * 24L * 3_600_000L
     }
 }

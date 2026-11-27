@@ -7,6 +7,7 @@ import com.omnimesh.core.crypto.ProtocolCrypto
 import com.omnimesh.core.crypto.PublicIdentity
 import com.omnimesh.core.envelope.ProtocolConstants
 import com.omnimesh.core.service.InternetMode
+import com.omnimesh.core.service.MessageDirection
 import com.omnimesh.core.service.TransportKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -239,8 +240,49 @@ public class InMemoryMessageStore : MessageStore {
             expired.size
         }
 
+    override suspend fun markConversationRead(peerEd25519Pk: Bytes) {
+        mutex.withLock {
+            var changed = false
+            for ((k, v) in messages) {
+                if (v.conversationPeerEd25519Pk == peerEd25519Pk && !v.isRead) {
+                    messages[k] = v.copy(isRead = true)
+                    changed = true
+                }
+            }
+            if (changed) emitLocked()
+        }
+    }
+
+    override fun observeUnreadCounts(): Flow<Map<Bytes, Int>> =
+        messagesFlow.map { list ->
+            list
+                .filter { !it.isRequest && it.direction == MessageDirection.INBOUND && !it.isRead }
+                .groupingBy { it.conversationPeerEd25519Pk }
+                .eachCount()
+        }
+
+    override fun observePendingCountsByPeer(): Flow<Map<Bytes, Int>> =
+        messagesFlow.map { list ->
+            list
+                .filter { msg ->
+                    !msg.isRequest &&
+                        msg.direction == MessageDirection.OUTBOUND &&
+                        msg.deliveryStatus in PENDING_STATUSES
+                }.groupingBy { it.conversationPeerEd25519Pk }
+                .eachCount()
+        }
+
     private fun emitLocked() {
         messagesFlow.value = messages.values.toList()
+    }
+
+    private companion object {
+        val PENDING_STATUSES =
+            setOf(
+                StoredDeliveryStatus.QUEUED,
+                StoredDeliveryStatus.SENT,
+                StoredDeliveryStatus.SENT_UNCONFIRMED,
+            )
     }
 }
 
@@ -573,6 +615,10 @@ public class InMemorySettingsStore(
 
     override suspend fun updateNostrRelays(relayUrls: List<String>) {
         mutex.withLock { flow.value = flow.value.copy(nostrRelayUrls = relayUrls.toList()) }
+    }
+
+    override suspend fun updateDisplayName(displayName: String) {
+        mutex.withLock { flow.value = flow.value.copy(localDisplayName = displayName) }
     }
 }
 

@@ -3,6 +3,7 @@ package com.omnimesh.core.store
 import com.omnimesh.core.service.InternetMode
 import com.omnimesh.core.service.TransportKind
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Pure-Kotlin persistence contracts implemented in-memory (`A1.1`/`A1.2`) and via
@@ -61,6 +62,12 @@ public interface MessageStore {
     public suspend fun pruneExpiredPartials(nowWallMs: Long): Int
 
     public suspend fun pruneExpiredDeliveredMarkers(nowWallMs: Long): Int
+
+    public suspend fun markConversationRead(peerEd25519Pk: Bytes) {}
+
+    public fun observeUnreadCounts(): Flow<Map<Bytes, Int>> = flowOf(emptyMap())
+
+    public fun observePendingCountsByPeer(): Flow<Map<Bytes, Int>> = flowOf(emptyMap())
 }
 
 public interface QueueStore {
@@ -158,4 +165,6 @@ public interface SettingsStore {
     public suspend fun markBridgeOptInAccepted()
 
     public suspend fun updateNostrRelays(relayUrls: List<String>)
+
+    public suspend fun updateDisplayName(displayName: String) {}
 }

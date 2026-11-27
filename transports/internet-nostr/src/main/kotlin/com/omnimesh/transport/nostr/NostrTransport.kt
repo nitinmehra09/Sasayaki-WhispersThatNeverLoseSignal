@@ -34,6 +34,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Opt-in Nostr internet [NostrTransportControl] adapter (`A1.4`) with Phase 7 [NostrLinkProfile] support.
@@ -54,10 +55,17 @@ public class NostrTransport(
     override val category: TransportCategory = TransportCategory.INTERNET
 
     private val mutex = Mutex()
+    private val socketGeneration = AtomicLong(0L)
+    private val activeGenerations = ConcurrentHashMap<String, Long>()
     private val activeSockets = ConcurrentHashMap<String, WebSocket>()
     private val connectedRelays = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile
     private var config: NostrSubscriptionConfig = NostrSubscriptionConfig()
+
+    @Volatile
     private var profile: NostrLinkProfile = initialProfile
+
     private var defaultSendTag: String = NostrEventCodec.BRIDGE_ROUTING_TAG
 
     private var httpClient: OkHttpClient = buildClient(initialProfile)
@@ -132,8 +140,8 @@ public class NostrTransport(
             }
             if (_state.value == TransportState.RUNNING) return
             _state.value = TransportState.STARTING
-            reconnectRelaysLocked()
             _state.value = TransportState.RUNNING
+            reconnectRelaysLocked()
             refreshAvailabilityLocked()
         }
     }
@@ -251,20 +259,23 @@ public class NostrTransport(
         // Close removed relays immediately
         for ((url, ws) in activeSockets.entries.toList()) {
             if (url !in validRelays) {
+                activeGenerations.remove(url)
+                activeSockets.remove(url)
+                connectedRelays.remove(url)
                 ws.send(codec.encodeCloseMessage(SUB_OWN))
                 ws.send(codec.encodeCloseMessage(SUB_BRIDGE))
                 ws.close(1000, "Relay removed")
                 ws.cancel()
-                activeSockets.remove(url)
-                connectedRelays.remove(url)
             }
         }
 
         // Connect new relays
         for (url in validRelays) {
             if (!activeSockets.containsKey(url)) {
+                val gen = socketGeneration.incrementAndGet()
+                activeGenerations[url] = gen
                 val request = Request.Builder().url(url).build()
-                val ws = httpClient.newWebSocket(request, RelayListener(url))
+                val ws = httpClient.newWebSocket(request, RelayListener(url, gen))
                 activeSockets[url] = ws
             }
         }
@@ -299,14 +310,15 @@ public class NostrTransport(
 
     private fun closeAllSocketsLocked(reason: TransportUnavailabilityReason) {
         for ((url, ws) in activeSockets.entries.toList()) {
+            activeGenerations.remove(url)
+            activeSockets.remove(url)
+            connectedRelays.remove(url)
             runCatching {
                 ws.send(codec.encodeCloseMessage(SUB_OWN))
                 ws.send(codec.encodeCloseMessage(SUB_BRIDGE))
                 ws.close(1000, "Internet Mode OFF")
                 ws.cancel()
             }
-            activeSockets.remove(url)
-            connectedRelays.remove(url)
         }
         _connectedPeers.value = emptySet()
         _isAvailable.value = false
@@ -337,12 +349,16 @@ public class NostrTransport(
 
     private inner class RelayListener(
         private val relayUrl: String,
+        private val generation: Long,
     ) : WebSocketListener() {
         override fun onOpen(
             webSocket: WebSocket,
             response: Response,
         ) {
-            if (_state.value != TransportState.RUNNING || config.mode == InternetMode.OFF) {
+            if (activeGenerations[relayUrl] != generation ||
+                _state.value != TransportState.RUNNING ||
+                config.mode == InternetMode.OFF
+            ) {
                 webSocket.close(1000, "Already stopped")
                 webSocket.cancel()
                 return
@@ -371,7 +387,12 @@ public class NostrTransport(
             webSocket: WebSocket,
             text: String,
         ) {
-            if (_state.value != TransportState.RUNNING || config.mode == InternetMode.OFF) return
+            if (activeGenerations[relayUrl] != generation ||
+                _state.value != TransportState.RUNNING ||
+                config.mode == InternetMode.OFF
+            ) {
+                return
+            }
             val frameBytes = extractInboundFrame(text) ?: return
             _inboundFrames.tryEmit(
                 InboundFrame(
@@ -396,9 +417,11 @@ public class NostrTransport(
             code: Int,
             reason: String,
         ) {
-            connectedRelays.remove(relayUrl)
-            activeSockets.remove(relayUrl, webSocket)
-            refreshAvailabilityLocked()
+            if (activeGenerations.remove(relayUrl, generation)) {
+                activeSockets.remove(relayUrl, webSocket)
+                connectedRelays.remove(relayUrl)
+                refreshAvailabilityLocked()
+            }
         }
 
         override fun onFailure(
@@ -406,9 +429,11 @@ public class NostrTransport(
             t: Throwable,
             response: Response?,
         ) {
-            connectedRelays.remove(relayUrl)
-            activeSockets.remove(relayUrl, webSocket)
-            refreshAvailabilityLocked()
+            if (activeGenerations.remove(relayUrl, generation)) {
+                activeSockets.remove(relayUrl, webSocket)
+                connectedRelays.remove(relayUrl)
+                refreshAvailabilityLocked()
+            }
         }
     }
 

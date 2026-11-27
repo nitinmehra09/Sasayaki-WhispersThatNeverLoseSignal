@@ -37,7 +37,10 @@ jobs:
         run: ./gradlew ktlintCheck --no-daemon
 
       - name: Run detekt
-        run: ./gradlew detekt --no-daemon
+        run: ./gradlew detekt --no-daemon --max-workers=1
+
+      - name: Verify Phase 0 golden vectors
+        run: python3 docs/vectors/verify_vectors.py
 
       - name: Run unit, property, and Robolectric tests across all modules
         run: >

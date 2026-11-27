@@ -96,6 +96,7 @@ public data class StoredMessage(
     val deliveryStatus: StoredDeliveryStatus,
     val transportsUsed: Set<TransportKind>,
     val isRequest: Boolean = false,
+    val isRead: Boolean = true,
 )
 
 public data class StoredWireFragment(
@@ -177,4 +178,5 @@ public data class AppSettings(
     val bridgeOptInAccepted: Boolean = false,
     val autoOffAtEpochMillis: Long? = null,
     val nostrRelayUrls: List<String> = emptyList(),
+    val localDisplayName: String? = null,
 )

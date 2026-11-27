@@ -195,6 +195,35 @@ public class RoomMessageStore(
 
     override suspend fun pruneExpiredDeliveredMarkers(nowWallMs: Long): Int =
         dao.deleteExpiredDeliveredMarkers(nowWallMs - ProtocolConstants.CLOCK_SKEW_GRACE_MS)
+
+    override suspend fun markConversationRead(peerEd25519Pk: Bytes) {
+        dao.markConversationRead(peerEd25519Pk.toHexLower())
+    }
+
+    override fun observeUnreadCounts(): Flow<Map<Bytes, Int>> =
+        dao.observeAllNonRequests().map { list ->
+            list
+                .filter { it.direction == MessageDirection.INBOUND.name && !it.isRead }
+                .groupingBy { Bytes.fromHex(it.peerEd25519Hex) }
+                .eachCount()
+        }
+
+    override fun observePendingCountsByPeer(): Flow<Map<Bytes, Int>> =
+        dao.observeAllNonRequests().map { list ->
+            list
+                .filter { it.direction == MessageDirection.OUTBOUND.name && it.deliveryStatus in PENDING_STATUS_NAMES }
+                .groupingBy { Bytes.fromHex(it.peerEd25519Hex) }
+                .eachCount()
+        }
+
+    private companion object {
+        val PENDING_STATUS_NAMES =
+            setOf(
+                StoredDeliveryStatus.QUEUED.name,
+                StoredDeliveryStatus.SENT.name,
+                StoredDeliveryStatus.SENT_UNCONFIRMED.name,
+            )
+    }
 }
 
 public class RoomQueueStore(
@@ -437,6 +466,13 @@ public class RoomSettingsStore(
             dao.upsert(current.copy(nostrRelayUrls = relayUrls.toList()).toEntity())
         }
     }
+
+    override suspend fun updateDisplayName(displayName: String) {
+        db.withTransaction {
+            val current = dao.get()?.toModel() ?: AppSettings()
+            dao.upsert(current.copy(localDisplayName = displayName).toEntity())
+        }
+    }
 }
 
 private fun encodeTransportsCsv(transports: Set<TransportKind>): String = transports.joinToString(",") { it.name }
@@ -461,6 +497,7 @@ private fun StoredMessage.toEntity(): MessageEntity =
         deliveryStatus = deliveryStatus.name,
         transportsUsedCsv = encodeTransportsCsv(transportsUsed),
         isRequest = isRequest,
+        isRead = isRead,
     )
 
 private fun MessageEntity.toModel(): StoredMessage =
@@ -474,6 +511,7 @@ private fun MessageEntity.toModel(): StoredMessage =
         deliveryStatus = StoredDeliveryStatus.valueOf(deliveryStatus),
         transportsUsed = parseTransportsCsv(transportsUsedCsv),
         isRequest = isRequest,
+        isRead = isRead,
     )
 
 private fun PartialAssemblyMeta.toEntity(): PartialAssemblyEntity =
@@ -581,6 +619,7 @@ private fun AppSettings.toEntity(): AppSettingsEntity =
         bridgeOptInAccepted = bridgeOptInAccepted,
         autoOffAtMs = autoOffAtEpochMillis,
         nostrRelaysNewline = nostrRelayUrls.joinToString("\n"),
+        localDisplayName = localDisplayName,
     )
 
 private fun AppSettingsEntity.toModel(): AppSettings =
@@ -590,4 +629,5 @@ private fun AppSettingsEntity.toModel(): AppSettings =
         bridgeOptInAccepted = bridgeOptInAccepted,
         autoOffAtEpochMillis = autoOffAtMs,
         nostrRelayUrls = nostrRelaysNewline.lines().filter { it.isNotBlank() },
+        localDisplayName = localDisplayName,
     )

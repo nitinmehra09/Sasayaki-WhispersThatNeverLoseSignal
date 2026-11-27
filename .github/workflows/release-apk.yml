@@ -38,7 +38,7 @@ jobs:
           :transports:qr-optical:testDebugUnitTest :transports:nfc:testDebugUnitTest
           :transports:wifi:testDebugUnitTest :transports:audio-ultrasonic:testDebugUnitTest
           :transports:lora-bridge:testDebugUnitTest :transports:radio-audio:testDebugUnitTest
-          :app-android:testDebugUnitTest --no-daemon
+          :app-android:testDebugUnitTest --no-daemon --max-workers=1
 
       - name: Assemble release APK
         run: ./gradlew :app-android:assembleRelease --no-daemon

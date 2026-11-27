@@ -20,7 +20,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -79,6 +81,12 @@ public class MeshForegroundService : Service() {
                     )
                 }
         }
+        serviceScope.launch(Dispatchers.Default) {
+            while (isActive) {
+                delay(MAINTENANCE_TICK_MS)
+                OmniMeshServiceLocator.androidServiceOrNull?.processDueQueueAndTimers()
+            }
+        }
     }
 
     private fun startConnectedDeviceForeground(): Int {
@@ -106,6 +114,7 @@ public class MeshForegroundService : Service() {
         public const val ACTION_START: String = "com.omnimesh.app.service.ACTION_START"
         public const val ACTION_STOP: String = "com.omnimesh.app.service.ACTION_STOP"
         public const val ACTION_DISABLE_INTERNET: String = "com.omnimesh.app.service.ACTION_DISABLE_INTERNET"
+        private const val MAINTENANCE_TICK_MS: Long = 30_000L
         private const val INTERNET_ALERT_RED_ARGB: Int = 0xFFB91C1C.toInt()
 
         public fun start(context: Context) {

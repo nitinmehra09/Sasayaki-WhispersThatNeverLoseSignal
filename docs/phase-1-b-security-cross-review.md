@@ -25,18 +25,18 @@ During integration wiring (`person-b/integration-wiring`), Person B identified *
 - **Issue:** `enqueueRelayFrame` persisted relayed queue entries and fragments under composite primary key `entryKeyHex = "${entry.msgId.toHexLower()}-${fragment.fragIndex}"`, whereas `QueueEntryEntity.toModel()` returned `QueueEntry(msgId = Bytes.fromHex(msgIdHex), ...)` (16 bytes without the fragment suffix). When `MeshRouter.processDueQueue()` subsequently called `queueStore.getFragments(entry.msgId)` and `queueStore.completeAndRemove(entry.msgId)`, `QueueDao` queried `WHERE entry_key_hex = :msgIdHex`, returning **0 fragments** and deleting **0 rows** — causing every third-party relayed frame to fail forwarding and remain stuck until expiry when backed by Room. (`InMemoryQueueStore` avoided this by storing a 17-byte `msgId + fragIndex` key in `entry.msgId`.)
 - **Fix applied on `person-b/integration-wiring` for A's review:** Aligned `RoomQueueStore.enqueueRelayFrame` to use the exact 17-byte hex key (`entry.msgId.toHexLower() + "%02x".format(fragment.fragIndex)`) and `QueueEntryEntity.toModel()` to return `Bytes.fromHex(entryKeyHex)`, matching `InMemoryQueueStore` with zero Room schema changes. Verified end-to-end by `RealAppIntegrationTest` 3-node `A -> B(Room) -> C` offline BLE relay + signed delivery receipt!
 
-### Finding 2 (MEDIUM — Thread Safety, Left for Person A): `NostrTransport.config` read from OkHttp callback threads without `@Volatile`
+### Finding 2 (MEDIUM — Thread Safety, **RESOLVED on `integration/final-unified-build`**): `NostrTransport.config` read from OkHttp callback threads without `@Volatile`
 - **Location:** `transports/internet-nostr/src/main/kotlin/com/omnimesh/transport/nostr/NostrTransport.kt` (`private var config`, read inside `RelayListener.onOpen` / `onMessage`)
 - **Issue:** `configure()` updates `config` inside `mutex.withLock`, but OkHttp invokes `RelayListener.onOpen` and `onMessage` on OkHttp dispatcher threads without acquiring `mutex`. Without `@Volatile` (or an `AtomicReference`), memory visibility of `config.mode == InternetMode.OFF` across threads is not formally guaranteed by the JMM during an immediate shutdown race.
-- **Recommendation for Person A:** Annotate `config` with `@Volatile` (just like `activeLinkProfile`) and ensure `onOpen` checks `@Volatile` `config` + `_state.value`.
+- **Resolution:** Annotated `config` and `profile` with `@Volatile` and added a generation-guarded `RelayListener` (`AtomicLong`) so stale OkHttp callbacks from a stopped socket cannot corrupt a restarted transport. Verified by `NostrTransportConformanceTest`.
 
-### Finding 3 (MEDIUM — Persistence Alignment, Left for Person A): `CoreMessagingService` keeps `displayName`, `unreadCounts`, and `pendingOutboundCount` in-memory only
-- **Location:** `core/src/main/kotlin/com/omnimesh/core/service/CoreMessagingService.kt` (lines 69–70, 527)
+### Finding 3 (MEDIUM — Persistence Alignment, **RESOLVED on `integration/final-unified-build`**): `CoreMessagingService` keeps `displayName`, `unreadCounts`, and `pendingOutboundCount` in-memory only
+- **Location:** `core/src/main/kotlin/com/omnimesh/core/service/CoreMessagingService.kt`, `core/src/main/kotlin/com/omnimesh/core/store/`, `app-android/src/main/kotlin/com/omnimesh/app/data/`
 - **Issue:** Consistent with `docs/phase-0-b-review-notes.md` §1.3 (which A's `4a98964` predates):
-  1. `setDisplayName(...)` updates an in-memory field that resets to `"OmniMesh User"` after process restart.
-  2. `unreadCounts` is an in-memory `MutableStateFlow` not persisted in `MessageStore` (`isRead` / `markConversationRead`).
-  3. `ConversationSummary.pendingOutboundCount` is hardcoded to `0`.
-- **Recommendation for Person A:** Persist `localDisplayName` in `AppSettingsEntity` / `RoomSettingsStore`, add `isRead` tracking in `MessageEntity` / `RoomMessageStore`, and populate per-conversation `pendingOutboundCount` from `QueueDao`.
+  1. `setDisplayName(...)` updated an in-memory field that reset to `"OmniMesh User"` after process restart.
+  2. `unreadCounts` was an in-memory `MutableStateFlow` not persisted in `MessageStore` (`isRead` / `markConversationRead`).
+  3. `ConversationSummary.pendingOutboundCount` was hardcoded to `0`.
+- **Resolution:** Added `localDisplayName` to `AppSettings` / `AppSettingsEntity` / `SettingsStore.updateDisplayName`, added `isRead` to `StoredMessage` / `MessageEntity` plus `markConversationRead`, `observeUnreadCounts`, and `observePendingCountsByPeer` to `MessageStore` / `InMemoryMessageStore` / `RoomMessageStore`, and wired `CoreMessagingService` to restore `localDisplayName` on `start()` and combine live persisted unread + pending counts into `conversations`. Verified across DB close/reopen in `AndroidPersistenceAndWipeTest`.
 
 ### Finding 4 (LOW — Lifecycle Note, Handled in Person B's `AndroidOmniMeshService`): Post-wipe `"Start Fresh"` requires re-opening a fresh Room database
 - **Location:** `core/src/main/kotlin/com/omnimesh/core/service/CoreMessagingService.kt` (`requestPanicWipe` -> `start`) + `app-android/src/main/kotlin/com/omnimesh/app/OmniMeshAppContainer.kt`
@@ -75,6 +75,6 @@ During integration wiring (`person-b/integration-wiring`), Person B identified *
 ---
 
 ## 4. Remaining Hardware & Joint Sign-Off Items (Not Complete Until Verified)
-1. **Person A review & sign-off** on Finding 1 (`RoomStores.kt` relay fix) + fixes for Findings 2–3 (`@Volatile` on `NostrTransport.config`, persistent `localDisplayName`/`isRead`/`pendingOutboundCount`).
+1. ~~**Person A review & sign-off** on Finding 1 (`RoomStores.kt` relay fix) + fixes for Findings 2–3 (`@Volatile` on `NostrTransport.config`, persistent `localDisplayName`/`isRead`/`pendingOutboundCount`).~~ **RESOLVED & VERIFIED** on `integration/final-unified-build` (all 12 Gradle modules, 88/88 tests passing, debug + R8 release APKs built).
 2. **Physical 2–3 phone testing:** `B0.1` BLE spike measurements, `B1.2`/`B1.3` physical BLE + connected-device foreground service verification, StrongBox/TEE on-device Keystore + SQLCipher smoke test, and `AB1.2` 3-phone airplane-mode relay acceptance test.
-3. **GitHub Actions remote CI:** Passing remote CI run on combined PRs.
+3. **GitHub Actions remote CI:** Passing remote CI run on `integration/final-unified-build` PR (`--max-workers=1` added to Detekt + `verify_vectors.py` step).

@@ -17,6 +17,7 @@ public data class MessageEntity(
     @ColumnInfo(name = "delivery_status") val deliveryStatus: String,
     @ColumnInfo(name = "transports_used_csv") val transportsUsedCsv: String,
     @ColumnInfo(name = "is_request") val isRequest: Boolean,
+    @ColumnInfo(name = "is_read", defaultValue = "1") val isRead: Boolean = true,
 )
 
 @Entity(tableName = "delivered_markers")
@@ -101,4 +102,5 @@ public data class AppSettingsEntity(
     @ColumnInfo(name = "bridge_opt_in_accepted") val bridgeOptInAccepted: Boolean,
     @ColumnInfo(name = "auto_off_at_ms") val autoOffAtMs: Long?,
     @ColumnInfo(name = "nostr_relays_newline") val nostrRelaysNewline: String,
+    @ColumnInfo(name = "local_display_name") val localDisplayName: String? = null,
 )

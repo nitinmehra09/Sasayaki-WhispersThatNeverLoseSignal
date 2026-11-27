@@ -34,6 +34,7 @@ import com.omnimesh.core.store.StoredWireFragment
 import com.omnimesh.core.transport.InboundFrame
 import com.omnimesh.core.transport.SendResult
 import com.omnimesh.core.transport.Transport
+import com.omnimesh.core.transport.TransportCategory
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
@@ -356,7 +357,7 @@ public class MeshRouter(
             InboundOutcome.RelayedForwardCompat
         } else {
             val localOutcome = handleLocalReassembly(parsed, frame, neighborKey, nowWall)
-            if (localOutcome !is InboundOutcome.DeliveredLocally && localOutcome !is InboundOutcome.ReceiptConfirmed) {
+            if (localOutcome is InboundOutcome.PartialBuffered || localOutcome is InboundOutcome.NotForLocalNode) {
                 maybeRelayFrame(parsed, frame, nowWall, cappedExpiryWallMs)
             }
             localOutcome
@@ -559,6 +560,7 @@ public class MeshRouter(
                 deliveryStatus = StoredDeliveryStatus.DELIVERED_CONFIRMED,
                 transportsUsed = setOf(frame.transportId.kind),
                 isRequest = isUnknownSender,
+                isRead = false,
             )
 
         val newlyDelivered = messageStore.commitVerifiedInboundMessage(stored)
@@ -603,6 +605,7 @@ public class MeshRouter(
         if (mode != InternetMode.OFF && autoOffAtEpochMillis != null && nowWall >= autoOffAtEpochMillis) {
             settingsStore.updateInternetMode(InternetMode.OFF, autoOffAtEpochMillis = null)
             syncNostrConfiguration()
+            transports.filter { it.category == TransportCategory.INTERNET }.forEach { it.stop() }
             return true
         }
         return false
