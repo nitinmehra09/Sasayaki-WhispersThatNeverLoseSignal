@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -23,7 +24,11 @@ import kotlin.math.sin
  * Pure-Kotlin Bell 202 AFSK-1200 (1,200 Hz Mark / 2,200 Hz Space, 44.1 kHz PCM16) + KISS TNC
  * (`0xC0` FEND / `0xDB` FESC) acoustic modem for Phase 6 receive-first amateur radio public mode.
  *
- * Strictly enforces [AmateurRadioPublicCodec.rejectEncryptedFrame] before modulating any frame.
+ * Tuned for real phone speaker/mic + radio audio cables:
+ * - 600 baud (`73` samples/bit) transmits a ~155 B signed beacon in ~2.1 s (comfortably inside 8 s listen window).
+ * - Prepends a 180 ms Mark AGC wake-up lead-in tone before sync preamble `0x7E 0x80`.
+ * - Tracks per-byte symbol timing offset (±2 samples) to prevent clock-drift bit slip on long frames.
+ * - Strictly enforces [AmateurRadioPublicCodec.rejectEncryptedFrame] before modulating any frame.
  */
 public class AcousticAfskRadioModem(
     public val sampleRateHz: Int = DEFAULT_SAMPLE_RATE_HZ,
@@ -115,9 +120,16 @@ public class AcousticAfskRadioModem(
                 this[PREAMBLE.size + 2 + rawPayload.size] = ((crc ushr 8) and 0xFF).toByte()
                 this[PREAMBLE.size + 3 + rawPayload.size] = (crc and 0xFF).toByte()
             }
-        val out = ShortArray(framed.size * 8 * samplesPerBit)
+        val leadInSamples = (sampleRateHz * LEAD_IN_MS) / 1_000
+        val out = ShortArray(leadInSamples + framed.size * 8 * samplesPerBit)
         var phase = 0.0
         var idx = 0
+        val leadStep = 2.0 * PI * markFreqHz / sampleRateHz
+        repeat(leadInSamples) {
+            out[idx++] = (sin(phase) * AMPLITUDE).toInt().coerceIn(-32_767, 32_767).toShort()
+            phase += leadStep
+            if (phase > 2.0 * PI) phase -= 2.0 * PI
+        }
         for (b in framed) {
             val u = b.toInt() and 0xFF
             for (bitPos in 7 downTo 0) {
@@ -134,12 +146,12 @@ public class AcousticAfskRadioModem(
     }
 
     /**
-     * Scans PCM16 audio captured from a radio speaker / audio cable for an AFSK-1200 frame and verifies CRC-16.
+     * Scans PCM16 audio captured from a radio speaker / audio cable for an AFSK frame and verifies CRC-16.
      */
     public fun demodulateFromPcm16(samples: ShortArray): ByteArray? {
         val minSamples = (PREAMBLE.size + 5) * 8 * samplesPerBit
         if (samples.size < minSamples) return null
-        val step = (samplesPerBit / 4).coerceAtLeast(1)
+        val step = (samplesPerBit / 6).coerceAtLeast(1)
         var offset = 0
         var recovered: ByteArray? = null
         while (offset + minSamples <= samples.size && recovered == null) {
@@ -164,26 +176,91 @@ public class AcousticAfskRadioModem(
         samples: ShortArray,
         offset: Int,
     ): ByteArray? {
-        val lenOff = offset + PREAMBLE.size * 8 * samplesPerBit
+        val refinedStart = refineTimingOffset(samples, offset)
+        val lenOff = refinedStart + PREAMBLE.size * 8 * samplesPerBit
         val lenHi = decodeByteAt(samples, lenOff)
         val lenLo = decodeByteAt(samples, lenOff + 8 * samplesPerBit)
         val payloadLen = (lenHi shl 8) or lenLo
         val totalBytes = PREAMBLE.size + 2 + payloadLen + 2
         val inBounds =
             payloadLen in 1..RadioPublicAudioAdapter.MAX_PUBLIC_FRAME_BYTES &&
-                offset + totalBytes * 8 * samplesPerBit <= samples.size
+                refinedStart + totalBytes * 8 * samplesPerBit + TIMING_SEARCH_RADIUS <= samples.size
         return if (!inBounds) {
             null
         } else {
-            val payload = ByteArray(payloadLen)
-            for (i in 0 until payloadLen) {
-                payload[i] = decodeByteAt(samples, lenOff + (2 + i) * 8 * samplesPerBit).toByte()
-            }
-            val crcHi = decodeByteAt(samples, lenOff + (2 + payloadLen) * 8 * samplesPerBit)
-            val crcLo = decodeByteAt(samples, lenOff + (3 + payloadLen) * 8 * samplesPerBit)
-            val rxCrc = (crcHi shl 8) or crcLo
-            payload.takeIf { TinyAudioFrameCodec.crc16Ccitt(it) == rxCrc }
+            decodeTrackedPayload(samples, lenOff + 16 * samplesPerBit, payloadLen)
         }
+    }
+
+    private fun decodeTrackedPayload(
+        samples: ShortArray,
+        firstPayloadOffset: Int,
+        payloadLen: Int,
+    ): ByteArray? {
+        var cursor = firstPayloadOffset
+        val payload = ByteArray(payloadLen)
+        for (i in 0 until payloadLen) {
+            cursor = nudgeByteCursor(samples, cursor)
+            payload[i] = decodeByteAt(samples, cursor).toByte()
+            cursor += 8 * samplesPerBit
+        }
+        val crcHi = decodeByteAt(samples, cursor)
+        val crcLo = decodeByteAt(samples, cursor + 8 * samplesPerBit)
+        val rxCrc = (crcHi shl 8) or crcLo
+        return payload.takeIf { TinyAudioFrameCodec.crc16Ccitt(it) == rxCrc }
+    }
+
+    private fun refineTimingOffset(
+        samples: ShortArray,
+        roughOffset: Int,
+    ): Int {
+        var bestOffset = roughOffset
+        var bestScore = -1.0
+        val lo = (roughOffset - TIMING_SEARCH_RADIUS).coerceAtLeast(0)
+        val hi = (roughOffset + TIMING_SEARCH_RADIUS).coerceAtMost(samples.size - 16 * samplesPerBit)
+        for (candidate in lo..hi step 2) {
+            if (matchesPreambleAt(samples, candidate)) {
+                val score = byteConfidence(samples, candidate) + byteConfidence(samples, candidate + 8 * samplesPerBit)
+                if (score > bestScore) {
+                    bestScore = score
+                    bestOffset = candidate
+                }
+            }
+        }
+        return bestOffset
+    }
+
+    private fun nudgeByteCursor(
+        samples: ShortArray,
+        cursor: Int,
+    ): Int {
+        var best = cursor
+        var bestScore = byteConfidence(samples, cursor)
+        for (delta in listOf(-2, 2)) {
+            val cand = cursor + delta
+            if (cand >= 0 && cand + 8 * samplesPerBit <= samples.size) {
+                val score = byteConfidence(samples, cand)
+                if (score > bestScore * 1.08) {
+                    bestScore = score
+                    best = cand
+                }
+            }
+        }
+        return best
+    }
+
+    private fun byteConfidence(
+        samples: ShortArray,
+        offset: Int,
+    ): Double {
+        var total = 0.0
+        for (bit in 0 until 8) {
+            val start = offset + bit * samplesPerBit
+            val mark = goertzelPower(samples, start, samplesPerBit, markFreqHz)
+            val space = goertzelPower(samples, start, samplesPerBit, spaceFreqHz)
+            total += abs(mark - space) / (mark + space + 1.0)
+        }
+        return total
     }
 
     private fun decodeByteAt(
@@ -251,8 +328,10 @@ public class AcousticAfskRadioModem(
         public const val DEFAULT_SAMPLE_RATE_HZ: Int = 44_100
         public const val MARK_FREQ_HZ: Double = 1_200.0
         public const val SPACE_FREQ_HZ: Double = 2_200.0
-        public const val DEFAULT_SAMPLES_PER_BIT: Int = 147 // 300 baud AFSK (3.33 ms/bit, high noise margin)
-        private const val AMPLITUDE: Double = 22_000.0
+        public const val DEFAULT_SAMPLES_PER_BIT: Int = 73 // ~604 baud AFSK (~2.1s per signed beacon)
+        private const val LEAD_IN_MS: Int = 180
+        private const val TIMING_SEARCH_RADIUS: Int = 12
+        private const val AMPLITUDE: Double = 24_000.0
         private const val KISS_FEND: Int = 0xC0
         private const val KISS_FESC: Int = 0xDB
         private const val KISS_TFEND: Int = 0xDC
@@ -303,7 +382,7 @@ public class AndroidAcousticRadioModem(
                 try {
                     track.write(pcm, 0, pcm.size)
                     track.play()
-                    Thread.sleep((pcm.size * 1_000L / modem.sampleRateHz) + 80L)
+                    Thread.sleep((pcm.size * 1_000L / modem.sampleRateHz) + 120L)
                     true
                 } finally {
                     runCatching { track.stop() }
@@ -313,7 +392,7 @@ public class AndroidAcousticRadioModem(
         }
 
     @SuppressLint("MissingPermission")
-    public suspend fun listenAndDemodulateOnce(durationMs: Long = 5_000L): ByteArray? =
+    public suspend fun listenAndDemodulateOnce(durationMs: Long = 8_000L): ByteArray? =
         withContext(Dispatchers.IO) {
             if (!hasRecordAudioPermission()) {
                 null
@@ -338,7 +417,7 @@ public class AndroidAcousticRadioModem(
                     modem.sampleRateHz,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    maxOf(minBuf, sampleCount * 2),
+                    maxOf(minBuf * 2, modem.sampleRateHz),
                 )
             }.getOrNull()
         return if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
@@ -350,7 +429,7 @@ public class AndroidAcousticRadioModem(
                 record.startRecording()
                 var readTotal = 0
                 while (readTotal < sampleCount) {
-                    val n = record.read(captured, readTotal, sampleCount - readTotal)
+                    val n = record.read(captured, readTotal, minOf(4_096, sampleCount - readTotal))
                     if (n <= 0) break
                     readTotal += n
                 }

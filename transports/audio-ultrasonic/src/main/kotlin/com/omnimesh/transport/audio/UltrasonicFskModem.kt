@@ -22,10 +22,11 @@ import kotlin.math.sqrt
 /**
  * Pure-Kotlin 44.1 kHz near-ultrasonic BFSK acoustic modem (`Phase 4`).
  *
- * Uses Goertzel matched-filter demodulation with a 2-byte sync preamble (`0xAA 0x55`),
- * length byte (`1..64`), payload bytes, and CRC-16 CCITT integrity verification.
- * Default carriers (`17,200 Hz` and `18,400 Hz`) stay inside real phone speaker/mic passbands
- * while remaining near-ultrasonic and click-free via Hann-tapered symbol edges.
+ * Tuned for real Android phone speakers & microphones:
+ * - Carriers `14,800 Hz` / `16,000 Hz` stay inside real phone speaker/mic passbands without steep >17 kHz rolloff.
+ * - `264` samples/bit (6 ms/bit, ~167 bps) fits a full ~40 B ping in < 2.0 s inside a 7 s listen window.
+ * - Prepends a 180 ms AGC wake-up lead-in tone before sync preamble `0xAA 0x55`.
+ * - High-pass pre-emphasis (`s[i] - s[i-1]`) strips low-frequency room/voice noise prior to Goertzel detection.
  */
 public class UltrasonicFskModem(
     public val sampleRateHz: Int = DEFAULT_SAMPLE_RATE_HZ,
@@ -34,7 +35,7 @@ public class UltrasonicFskModem(
     public val samplesPerBit: Int = DEFAULT_SAMPLES_PER_BIT,
 ) {
     /**
-     * Modulates [payload] (`1..64` bytes) into 16-bit signed PCM audio samples.
+     * Modulates [payload] (`1..64` bytes) into 16-bit signed PCM audio samples with AGC lead-in.
      */
     public fun modulateToPcm16(payload: ByteArray): ShortArray {
         require(payload.size in 1..UltrasonicAudioAdapter.MAX_TINY_PAYLOAD_BYTES) {
@@ -49,15 +50,20 @@ public class UltrasonicFskModem(
                 this[PREAMBLE.size + 1 + payload.size] = ((crc ushr 8) and 0xFF).toByte()
                 this[PREAMBLE.size + 2 + payload.size] = (crc and 0xFF).toByte()
             }
-        val totalBits = framed.size * 8
-        val out = ShortArray(totalBits * samplesPerBit)
+        val leadInSamples = (sampleRateHz * LEAD_IN_MS) / 1_000
+        val out = ShortArray(leadInSamples + framed.size * 8 * samplesPerBit)
         var phase = 0.0
         var outIndex = 0
+        val leadStep = 2.0 * PI * freqZeroHz / sampleRateHz
+        for (i in 0 until leadInSamples) {
+            out[outIndex++] = (sin(phase) * AMPLITUDE).toInt().coerceIn(-32_767, 32_767).toShort()
+            phase += leadStep
+            if (phase > 2.0 * PI) phase -= 2.0 * PI
+        }
         for (byteVal in framed) {
             val unsigned = byteVal.toInt() and 0xFF
             for (bitPos in 7 downTo 0) {
-                val bit = (unsigned ushr bitPos) and 1
-                val freq = if (bit == 1) freqOneHz else freqZeroHz
+                val freq = if (((unsigned ushr bitPos) and 1) == 1) freqOneHz else freqZeroHz
                 val step = 2.0 * PI * freq / sampleRateHz
                 for (i in 0 until samplesPerBit) {
                     val env = edgeEnvelope(i, samplesPerBit)
@@ -76,12 +82,13 @@ public class UltrasonicFskModem(
     public fun demodulateFromPcm16(samples: ShortArray): ByteArray? {
         val minSamples = (PREAMBLE.size + 4) * 8 * samplesPerBit
         if (samples.size < minSamples) return null
-        val step = (samplesPerBit / 4).coerceAtLeast(1)
+        val filtered = highPassPreEmphasis(samples)
+        val step = (samplesPerBit / 8).coerceAtLeast(1)
         var offset = 0
         var decoded: ByteArray? = null
-        while (offset + minSamples <= samples.size && decoded == null) {
-            if (matchesPreambleAt(samples, offset)) {
-                decoded = tryDecodeFrameAt(samples, offset)
+        while (offset + minSamples <= filtered.size && decoded == null) {
+            if (matchesPreambleAt(filtered, offset)) {
+                decoded = tryDecodeFrameAt(filtered, offset)
             }
             offset += step
         }
@@ -99,8 +106,19 @@ public class UltrasonicFskModem(
         return sqrt(sumSq / samples.size).toFloat()
     }
 
+    private fun highPassPreEmphasis(samples: ShortArray): DoubleArray {
+        val out = DoubleArray(samples.size)
+        var prev = 0.0
+        for (i in samples.indices) {
+            val cur = samples[i].toDouble()
+            out[i] = cur - prev
+            prev = cur
+        }
+        return out
+    }
+
     private fun matchesPreambleAt(
-        samples: ShortArray,
+        samples: DoubleArray,
         startOffset: Int,
     ): Boolean {
         val b0 = decodeByteAt(samples, startOffset)
@@ -109,7 +127,7 @@ public class UltrasonicFskModem(
     }
 
     private fun tryDecodeFrameAt(
-        samples: ShortArray,
+        samples: DoubleArray,
         startOffset: Int,
     ): ByteArray? {
         val lenOffset = startOffset + PREAMBLE.size * 8 * samplesPerBit
@@ -135,7 +153,7 @@ public class UltrasonicFskModem(
     }
 
     private fun decodeByteAt(
-        samples: ShortArray,
+        samples: DoubleArray,
         startOffset: Int,
     ): Int {
         var acc = 0
@@ -149,7 +167,7 @@ public class UltrasonicFskModem(
     }
 
     private fun goertzelPower(
-        samples: ShortArray,
+        samples: DoubleArray,
         offset: Int,
         length: Int,
         targetFreqHz: Double,
@@ -160,7 +178,7 @@ public class UltrasonicFskModem(
         var sPrev2 = 0.0
         val end = minOf(offset + length, samples.size)
         for (i in offset until end) {
-            val s = samples[i].toDouble() + coeff * sPrev - sPrev2
+            val s = samples[i] + coeff * sPrev - sPrev2
             sPrev2 = sPrev
             sPrev = s
         }
@@ -181,10 +199,11 @@ public class UltrasonicFskModem(
 
     public companion object {
         public const val DEFAULT_SAMPLE_RATE_HZ: Int = 44_100
-        public const val DEFAULT_FREQ_ZERO_HZ: Double = 17_200.0
-        public const val DEFAULT_FREQ_ONE_HZ: Double = 18_400.0
-        public const val DEFAULT_SAMPLES_PER_BIT: Int = 441 // 10 ms/bit (~100 bps)
-        private const val AMPLITUDE: Double = 24_000.0
+        public const val DEFAULT_FREQ_ZERO_HZ: Double = 14_800.0
+        public const val DEFAULT_FREQ_ONE_HZ: Double = 16_000.0
+        public const val DEFAULT_SAMPLES_PER_BIT: Int = 264 // 6 ms/bit (~167 bps)
+        private const val LEAD_IN_MS: Int = 180
+        private const val AMPLITUDE: Double = 26_000.0
         private val PREAMBLE = byteArrayOf(0xAA.toByte(), 0x55)
     }
 }
@@ -237,7 +256,7 @@ public class AndroidUltrasonicAudioModem(
                 try {
                     track.write(pcm, 0, pcm.size)
                     track.play()
-                    val durationMs = (pcm.size * 1_000L / modem.sampleRateHz) + 80L
+                    val durationMs = (pcm.size * 1_000L / modem.sampleRateHz) + 120L
                     Thread.sleep(durationMs)
                     true
                 } finally {
@@ -252,7 +271,7 @@ public class AndroidUltrasonicAudioModem(
      * returning both the measured ambient [AudioNoiseFloor] and any decoded payload bytes.
      */
     @SuppressLint("MissingPermission")
-    public suspend fun listenAndDecode(listenDurationMs: Long = 4_000L): Pair<AudioNoiseFloor, ByteArray?> =
+    public suspend fun listenAndDecode(listenDurationMs: Long = 7_000L): Pair<AudioNoiseFloor, ByteArray?> =
         withContext(Dispatchers.IO) {
             if (!hasRecordAudioPermission()) {
                 AudioNoiseFloor.MODERATE_RETRY_LIKELY to null
@@ -260,6 +279,31 @@ public class AndroidUltrasonicAudioModem(
                 captureAndDecodeLocked(listenDurationMs)
             }
         }
+
+    @SuppressLint("MissingPermission")
+    private fun openBestAudioRecord(bufferBytes: Int): AudioRecord? {
+        val sources = listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC)
+        var chosen: AudioRecord? = null
+        for (source in sources) {
+            if (chosen != null) break
+            val candidate =
+                runCatching {
+                    AudioRecord(
+                        source,
+                        modem.sampleRateHz,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        bufferBytes,
+                    )
+                }.getOrNull()
+            if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                chosen = candidate
+            } else {
+                runCatching { candidate?.release() }
+            }
+        }
+        return chosen
+    }
 
     @SuppressLint("MissingPermission")
     private fun captureAndDecodeLocked(listenDurationMs: Long): Pair<AudioNoiseFloor, ByteArray?> {
@@ -270,18 +314,8 @@ public class AndroidUltrasonicAudioModem(
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
             )
-        val record =
-            runCatching {
-                AudioRecord(
-                    MediaRecorder.AudioSource.UNPROCESSED,
-                    modem.sampleRateHz,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    maxOf(minBuf, sampleCount * 2),
-                )
-            }.getOrNull()
-        return if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
-            runCatching { record?.release() }
+        val record = openBestAudioRecord(maxOf(minBuf * 2, modem.sampleRateHz))
+        return if (record == null) {
             AudioNoiseFloor.MODERATE_RETRY_LIKELY to null
         } else {
             val captured = ShortArray(sampleCount)
@@ -289,7 +323,7 @@ public class AndroidUltrasonicAudioModem(
                 record.startRecording()
                 var readTotal = 0
                 while (readTotal < sampleCount) {
-                    val n = record.read(captured, readTotal, sampleCount - readTotal)
+                    val n = record.read(captured, readTotal, minOf(4_096, sampleCount - readTotal))
                     if (n <= 0) break
                     readTotal += n
                 }

@@ -36,6 +36,12 @@ public interface MessageDao {
     @Query("UPDATE messages SET is_read = 1 WHERE peer_ed25519_hex = :peerHex AND is_read = 0")
     public suspend fun markConversationRead(peerHex: String)
 
+    @Query("DELETE FROM messages WHERE peer_ed25519_hex = :peerHex")
+    public suspend fun deleteConversationMessages(peerHex: String)
+
+    @Query("DELETE FROM messages")
+    public suspend fun deleteAllMessages()
+
     @Query("SELECT COUNT(*) FROM delivered_markers WHERE msg_id_hex = :msgIdHex")
     public suspend fun countDeliveredMarker(msgIdHex: String): Int
 

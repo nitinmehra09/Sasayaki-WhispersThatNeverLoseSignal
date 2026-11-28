@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -37,6 +38,7 @@ import com.omnimesh.app.service.MeshForegroundService
 import com.omnimesh.app.service.OmniMeshPermissions
 import com.omnimesh.core.service.InternetConsentState
 import com.omnimesh.core.service.InternetMode
+import com.omnimesh.core.service.MessagingServiceContractRules
 import kotlinx.coroutines.launch
 
 @Composable
@@ -44,6 +46,7 @@ public fun SettingsScreen(
     consent: InternetConsentState,
     onSelectInternetMode: (InternetMode, Long?) -> Unit,
     onUpdateRelays: (List<String>) -> Unit,
+    onClearAllChatHistory: () -> Unit = {},
     onOpenBleSpike: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -52,6 +55,7 @@ public fun SettingsScreen(
     var newRelayDraft by rememberSaveable { mutableStateOf("") }
     var autoOffOneHour by rememberSaveable { mutableStateOf(false) }
     var rotationStatus by rememberSaveable { mutableStateOf("Retired keys kept for grace-period decryption") }
+    var showClearAllDialog by rememberSaveable { mutableStateOf(false) }
 
     val permissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -75,33 +79,15 @@ public fun SettingsScreen(
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Nostr Relay List (Editable)", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Sockets stay closed while Internet Mode is OFF.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = newRelayDraft,
-                            onValueChange = { newRelayDraft = it },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("wss://relay.example") },
-                            singleLine = true,
-                        )
-                        Button(
-                            onClick = {
-                                onUpdateRelays(consent.configuredRelays + newRelayDraft.trim())
-                                newRelayDraft = ""
-                            },
-                            enabled = newRelayDraft.isNotBlank(),
-                        ) {
-                            Text("Add")
-                        }
-                    }
-                }
-            }
+            NostrRelayEditorCard(
+                newRelayDraft = newRelayDraft,
+                onDraftChange = { newRelayDraft = it },
+                onAddRelay = {
+                    onUpdateRelays(consent.configuredRelays + newRelayDraft.trim())
+                    newRelayDraft = ""
+                },
+                onRestoreDefaults = { onUpdateRelays(MessagingServiceContractRules.DEFAULT_SEED_NOSTR_RELAYS) },
+            )
         }
 
         items(consent.configuredRelays, key = { it }) { relayUrl ->
@@ -151,11 +137,24 @@ public fun SettingsScreen(
         }
 
         item {
+            ClearChatHistoryCard(onRequestClearAll = { showClearAllDialog = true })
+        }
+
+        item {
             Text(
                 text = "Panic Wipe: triple-tap the \"OmniMesh\" title in the top bar for a cancellable 3s wipe.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+    }
+    if (showClearAllDialog) {
+        ConfirmClearAllHistoryDialog(
+            onDismiss = { showClearAllDialog = false },
+            onConfirm = {
+                showClearAllDialog = false
+                onClearAllChatHistory()
+            },
+        )
     }
 }
 
@@ -238,6 +237,60 @@ private fun MeshServiceDiagnosticsCard(
             OutlinedButton(onClick = onOpenBleSpike, modifier = Modifier.fillMaxWidth()) {
                 Text("Open BLE Feasibility Spike (B0.1)")
             }
+        }
+    }
+}
+
+@Composable
+private fun NostrRelayEditorCard(
+    newRelayDraft: String,
+    onDraftChange: (String) -> Unit,
+    onAddRelay: () -> Unit,
+    onRestoreDefaults: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Nostr Relay List (Editable)", style = MaterialTheme.typography.titleMedium)
+            Text("Sockets stay closed while Internet Mode is OFF.", style = MaterialTheme.typography.bodySmall)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = newRelayDraft,
+                    onValueChange = onDraftChange,
+                    modifier = Modifier.weight(1f),
+                    label = { Text("wss://relay.example") },
+                    singleLine = true,
+                )
+                Button(onClick = onAddRelay, enabled = newRelayDraft.isNotBlank()) { Text("Add") }
+            }
+            OutlinedButton(onClick = onRestoreDefaults) { Text("Restore Default Relays") }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmClearAllHistoryDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Clear all chat history?") },
+        text = { Text("Delete all local messages across every chat? Your identity and contacts stay saved.") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Clear All") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ClearChatHistoryCard(onRequestClearAll: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Chat History", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "Delete local chat messages while keeping your identity and contacts.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = onRequestClearAll) { Text("Clear All Chat History") }
         }
     }
 }

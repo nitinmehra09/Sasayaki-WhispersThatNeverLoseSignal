@@ -29,6 +29,7 @@ import com.omnimesh.core.service.InternetMode
 import com.omnimesh.core.service.MeshStatus
 import com.omnimesh.core.service.MessageId
 import com.omnimesh.core.service.MessagingService
+import com.omnimesh.core.service.MessagingServiceContractRules
 import com.omnimesh.core.service.ServiceError
 import com.omnimesh.core.service.ServiceResult
 import com.omnimesh.core.service.WipeState
@@ -224,6 +225,7 @@ public class AndroidOmniMeshService(
     public suspend fun processDueQueueAndTimers() {
         val session = activeSession ?: return
         session.bleTransport.refreshRadioIfNeeded()
+        session.nostrTransport.reconnectIfNeeded()
         session.coreService.router.processDueQueue()
     }
 
@@ -337,6 +339,11 @@ public class AndroidOmniMeshService(
     override suspend fun markConversationRead(contactId: ContactId): ServiceResult<Unit> =
         withActiveCore { it.markConversationRead(contactId) }
 
+    override suspend fun clearConversation(contactId: ContactId): ServiceResult<Unit> =
+        withActiveCore { it.clearConversation(contactId) }
+
+    override suspend fun clearAllChatHistory(): ServiceResult<Unit> = withActiveCore { it.clearAllChatHistory() }
+
     override suspend fun setInternetMode(
         mode: InternetMode,
         acknowledgedFirstUseDisclosure: Boolean,
@@ -401,6 +408,11 @@ public class AndroidOmniMeshService(
         val nostrTransport = dependencies.nostrTransportFactory()
         val extraTransports = dependencies.extraTransportsFactory()
         nostrTransport.setLinkProfile(desiredLinkProfile)
+        val settingsStore = RoomSettingsStore(db)
+        val initialSettings = settingsStore.getSettings()
+        if (initialSettings.nostrRelayUrls.isEmpty() && !initialSettings.internetDisclosureAccepted) {
+            settingsStore.updateNostrRelays(MessagingServiceContractRules.DEFAULT_SEED_NOSTR_RELAYS)
+        }
         val core =
             CoreMessagingService(
                 crypto = crypto,
@@ -410,7 +422,7 @@ public class AndroidOmniMeshService(
                 queueStore = RoomQueueStore(db),
                 seenCache = RoomSeenCache(db),
                 contactStore = RoomContactStore(db),
-                settingsStore = RoomSettingsStore(db),
+                settingsStore = settingsStore,
                 transports = listOf(bleTransport, nostrTransport) + extraTransports,
                 scope = scope,
                 initialDisplayName = dependencies.initialDisplayName,

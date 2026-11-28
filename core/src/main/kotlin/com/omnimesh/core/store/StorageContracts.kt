@@ -65,6 +65,10 @@ public interface MessageStore {
 
     public suspend fun markConversationRead(peerEd25519Pk: Bytes) {}
 
+    public suspend fun clearConversation(peerEd25519Pk: Bytes) {}
+
+    public suspend fun clearAllMessages() {}
+
     public fun observeUnreadCounts(): Flow<Map<Bytes, Int>> = flowOf(emptyMap())
 
     public fun observePendingCountsByPeer(): Flow<Map<Bytes, Int>> = flowOf(emptyMap())

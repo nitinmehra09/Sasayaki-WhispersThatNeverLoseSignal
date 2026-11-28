@@ -354,6 +354,17 @@ public class CoreMessagingService(
         return ServiceResult.Success(Unit)
     }
 
+    override suspend fun clearConversation(contactId: ContactId): ServiceResult<Unit> {
+        val pk = parseContactId(contactId) ?: return ServiceResult.Failure(ServiceError.ContactNotFound(contactId))
+        messageStore.clearConversation(pk)
+        return ServiceResult.Success(Unit)
+    }
+
+    override suspend fun clearAllChatHistory(): ServiceResult<Unit> {
+        messageStore.clearAllMessages()
+        return ServiceResult.Success(Unit)
+    }
+
     override suspend fun setInternetMode(
         mode: InternetMode,
         acknowledgedFirstUseDisclosure: Boolean,

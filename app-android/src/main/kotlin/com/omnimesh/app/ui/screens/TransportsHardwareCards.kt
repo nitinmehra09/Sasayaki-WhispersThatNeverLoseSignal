@@ -185,15 +185,15 @@ internal fun Phase4UltrasonicSection() {
     val modem = remember(context) { AndroidUltrasonicAudioModem(context) }
     val adapter = remember(modem) { UltrasonicAudioAdapter(modem) }
     val cal by adapter.calibration.collectAsStateWithLifecycle()
-    var audioStatus by rememberSaveable { mutableStateOf("Ready — real 17.2/18.4 kHz speaker & mic FSK modem") }
+    var audioStatus by rememberSaveable { mutableStateOf("Ready — real 14.8/16.0 kHz speaker & mic FSK modem") }
 
     val micPermLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             adapter.updateCalibration(modem.currentMediaVolumeFraction(), cal.noiseFloor, granted)
             if (granted) {
                 scope.launch {
-                    audioStatus = "Listening for 4s ultrasonic ping..."
-                    val (floor, decoded) = modem.listenAndDecode(4_000L)
+                    audioStatus = "Listening 7s for ultrasonic ping..."
+                    val (floor, decoded) = modem.listenAndDecode(7_000L)
                     adapter.updateCalibration(modem.currentMediaVolumeFraction(), floor, true)
                     audioStatus = formatDecodedUltrasonic(decoded, floor.name)
                 }
@@ -251,8 +251,8 @@ internal fun Phase4UltrasonicSection() {
                     onClick = {
                         if (modem.hasRecordAudioPermission()) {
                             scope.launch {
-                                audioStatus = "Listening for 4s ultrasonic ping..."
-                                val (floor, decoded) = modem.listenAndDecode(4_000L)
+                                audioStatus = "Listening 7s for ultrasonic ping..."
+                                val (floor, decoded) = modem.listenAndDecode(7_000L)
                                 adapter.updateCalibration(modem.currentMediaVolumeFraction(), floor, true)
                                 audioStatus = formatDecodedUltrasonic(decoded, floor.name)
                             }
@@ -260,7 +260,7 @@ internal fun Phase4UltrasonicSection() {
                             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
-                ) { Text("Listen 4s (Mic)") }
+                ) { Text("Listen 7s (Mic)") }
             }
         }
     }
@@ -356,8 +356,8 @@ internal fun Phase6RadioAudioSection(onRadioBannerStateChanged: (Boolean, Boolea
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
                 scope.launch {
-                    lastDecoded = "Listening 5s for AFSK-1200 signed public frame..."
-                    lastDecoded = decodeCapturedRadioAudio(modem.listenAndDemodulateOnce(5_000L), adapter)
+                    lastDecoded = "Listening 8s for AFSK signed public frame..."
+                    lastDecoded = decodeCapturedRadioAudio(modem.listenAndDemodulateOnce(8_000L), adapter)
                 }
             } else {
                 lastDecoded = "Microphone permission needed to decode radio audio"
@@ -385,14 +385,14 @@ internal fun Phase6RadioAudioSection(onRadioBannerStateChanged: (Boolean, Boolea
                                 PackageManager.PERMISSION_GRANTED
                         if (hasMic) {
                             scope.launch {
-                                lastDecoded = "Listening 5s for AFSK-1200 signed public frame..."
-                                lastDecoded = decodeCapturedRadioAudio(modem.listenAndDemodulateOnce(5_000L), adapter)
+                                lastDecoded = "Listening 8s for AFSK signed public frame..."
+                                lastDecoded = decodeCapturedRadioAudio(modem.listenAndDemodulateOnce(8_000L), adapter)
                             }
                         } else {
                             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
-                ) { Text("Listen 5s (AFSK)") }
+                ) { Text("Listen 8s (AFSK)") }
                 if (radioState.isActive) {
                     OutlinedButton(
                         onClick = {

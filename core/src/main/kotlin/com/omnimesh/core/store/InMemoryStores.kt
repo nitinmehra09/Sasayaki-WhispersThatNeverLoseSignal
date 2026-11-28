@@ -57,6 +57,22 @@ public class InMemoryMessageStore : MessageStore {
         }
     }
 
+    override suspend fun clearConversation(peerEd25519Pk: Bytes) {
+        mutex.withLock {
+            val removed = messages.entries.removeIf { it.value.conversationPeerEd25519Pk == peerEd25519Pk }
+            if (removed) emitLocked()
+        }
+    }
+
+    override suspend fun clearAllMessages() {
+        mutex.withLock {
+            if (messages.isNotEmpty()) {
+                messages.clear()
+                emitLocked()
+            }
+        }
+    }
+
     override fun observeConversation(peerEd25519Pk: Bytes): Flow<List<StoredMessage>> =
         messagesFlow.map { list ->
             list

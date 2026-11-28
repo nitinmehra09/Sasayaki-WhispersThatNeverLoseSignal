@@ -200,6 +200,14 @@ public class RoomMessageStore(
         dao.markConversationRead(peerEd25519Pk.toHexLower())
     }
 
+    override suspend fun clearConversation(peerEd25519Pk: Bytes) {
+        dao.deleteConversationMessages(peerEd25519Pk.toHexLower())
+    }
+
+    override suspend fun clearAllMessages() {
+        dao.deleteAllMessages()
+    }
+
     override fun observeUnreadCounts(): Flow<Map<Bytes, Int>> =
         dao.observeAllNonRequests().map { list ->
             list

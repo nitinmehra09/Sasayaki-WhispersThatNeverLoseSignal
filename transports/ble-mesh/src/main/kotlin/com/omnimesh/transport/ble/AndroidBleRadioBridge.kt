@@ -20,9 +20,14 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelUuid
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
@@ -34,23 +39,27 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Real Android BLE implementation of [BleRadioBridge] (`B1.2`).
  *
- * Uses a fixed OmniMesh Service UUID with hardware [ScanFilter] for Android 8.1+ screen-off
- * discovery, places the 128-bit service UUID in the primary ADV packet (21 B <= 31 B) and the
- * rotating 8-byte ephemeral ID (`T-17`) in the scan response (26 B <= 31 B), caps chunking MTU
- * at [MAX_SAFE_CHUNK_MTU] (`247` B) to avoid chipset prepared-write drops, serializes every GATT
- * client write (`onCharacteristicWrite`) and server notification (`onNotificationSent`) per peer,
- * and evicts zombie links on write timeout so scanning immediately reconnects.
+ * Hardened for real dual-role Android phones:
+ * - Avoids Android's 5-scans-per-30s throttle by never restarting an active scan/advertiser on periodic ticks.
+ * - Falls back automatically to Service-UUID-only primary advertising if an OEM chipset rejects scan-response data.
+ * - Guards against Android's dual-role shared-ACL `requestMtu` deadlock with a 1.2s fallback to `discoverServices`.
+ * - Evicts failed/half-open GATT client links immediately so scanning reconnects cleanly.
+ * - Tracks [BluetoothAdapter.ACTION_STATE_CHANGED] to recover seamlessly when Bluetooth toggles OFF -> ON.
  */
+@Suppress("TooManyFunctions")
 public class AndroidBleRadioBridge(
     context: Context,
 ) : BleRadioBridge {
     private val appContext: Context = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val bluetoothManager: BluetoothManager? =
         appContext.getSystemService(BluetoothManager::class.java)
     private val bluetoothAdapter: BluetoothAdapter?
         get() = bluetoothManager?.adapter
 
     private val clientLinks = ConcurrentHashMap<String, BluetoothGatt>()
+    private val connectingSinceMs = ConcurrentHashMap<String, Long>()
+    private val discoveryStarted = ConcurrentHashMap.newKeySet<String>()
     private val txCharacteristics = ConcurrentHashMap<String, BluetoothGattCharacteristic>()
     private val subscribedCentrals = ConcurrentHashMap<String, BluetoothDevice>()
     private val negotiatedMtus = ConcurrentHashMap<String, Int>()
@@ -69,6 +78,18 @@ public class AndroidBleRadioBridge(
 
     @Volatile
     private var lastEphemeralId: ByteArray? = null
+
+    @Volatile
+    private var isAdvertising: Boolean = false
+
+    @Volatile
+    private var isScanning: Boolean = false
+
+    @Volatile
+    private var usedFallbackAdvertising: Boolean = false
+
+    @Volatile
+    private var stateReceiverRegistered: Boolean = false
 
     public fun hasRequiredBlePermissions(): Boolean {
         val required =
@@ -93,13 +114,15 @@ public class AndroidBleRadioBridge(
     ): BleRadioStartResult {
         activeListener = listener
         lastEphemeralId = ephemeralAdvertisingId.copyOf()
+        registerBluetoothStateReceiver()
         val adapter = bluetoothAdapter
         return when {
             !hasRequiredBlePermissions() -> BleRadioStartResult.PermissionMissing
             adapter == null || !adapter.isEnabled -> BleRadioStartResult.RadioDisabled
             else -> {
+                usedFallbackAdvertising = false
                 openGattServer()
-                startAdvertising(adapter, ephemeralAdvertisingId)
+                startAdvertising(adapter, ephemeralAdvertisingId, includeScanResponse = true)
                 startFilteredScanning(adapter)
                 BleRadioStartResult.Started
             }
@@ -110,14 +133,31 @@ public class AndroidBleRadioBridge(
     override fun refreshDiscoveryIfIdle() {
         val adapter = bluetoothAdapter
         val advId = lastEphemeralId
-        if (hasRequiredBlePermissions() && adapter?.isEnabled == true && advId != null) {
-            startAdvertising(adapter, advId)
+        if (!hasRequiredBlePermissions() || adapter == null || !adapter.isEnabled) {
+            isAdvertising = false
+            isScanning = false
+            activeListener?.onRadioStateChanged(
+                radioEnabled = adapter?.isEnabled == true,
+                permissionsGranted = hasRequiredBlePermissions(),
+            )
+            return
+        }
+        evictStaleHalfOpenLinks()
+        if (gattServer == null) {
+            openGattServer()
+        }
+        if (!isAdvertising && advId != null) {
+            startAdvertising(adapter, advId, includeScanResponse = !usedFallbackAdvertising)
+        }
+        if (!isScanning) {
             startFilteredScanning(adapter)
         }
     }
 
     @SuppressLint("MissingPermission")
     override fun stopRadio() {
+        unregisterBluetoothStateReceiver()
+        mainHandler.removeCallbacksAndMessages(null)
         if (hasRequiredBlePermissions()) {
             runCatching { bluetoothAdapter?.bluetoothLeScanner?.stopScan(scanCallback) }
             runCatching { bluetoothAdapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
@@ -127,11 +167,15 @@ public class AndroidBleRadioBridge(
             }
             runCatching { gattServer?.close() }
         }
+        isAdvertising = false
+        isScanning = false
         pendingClientWrites.values.forEach { it.complete(false) }
         pendingClientWrites.clear()
         pendingServerNotifications.values.forEach { it.complete(false) }
         pendingServerNotifications.clear()
         clientLinks.clear()
+        connectingSinceMs.clear()
+        discoveryStarted.clear()
         txCharacteristics.clear()
         subscribedCentrals.clear()
         negotiatedMtus.clear()
@@ -160,27 +204,55 @@ public class AndroidBleRadioBridge(
     ): Boolean {
         val gatt = clientLinks[peerToken]
         val txChar = txCharacteristics[peerToken]
-        val centralDevice = subscribedCentrals[peerToken]
-        val server = gattServer
-        val rxChar = serverRxCharacteristic
-
+        val clientAttempted = gatt != null && txChar != null
         val clientSucceeded =
-            if (gatt != null && txChar != null) {
-                writeClientChunkAwaited(peerToken, gatt, txChar, chunkBytes)
+            if (clientAttempted) {
+                writeClientChunkAwaited(peerToken, requireNotNull(gatt), requireNotNull(txChar), chunkBytes)
             } else {
                 false
             }
-        val succeeded =
-            when {
-                clientSucceeded -> true
-                centralDevice != null && server != null && rxChar != null ->
-                    notifyServerChunkAwaited(peerToken, server, centralDevice, rxChar, chunkBytes)
-                else -> false
+        val serverSucceeded =
+            if (!clientSucceeded) {
+                tryNotifyServerChunk(peerToken, chunkBytes)
+            } else {
+                false
             }
-        if (!succeeded && (gatt != null || centralDevice != null)) {
-            evictStaleLink(peerToken)
+        cleanupAfterWriteAttempt(peerToken, clientAttempted, clientSucceeded, serverSucceeded)
+        return clientSucceeded || serverSucceeded
+    }
+
+    private suspend fun tryNotifyServerChunk(
+        peerToken: String,
+        chunkBytes: ByteArray,
+    ): Boolean {
+        val centralDevice = subscribedCentrals[peerToken]
+        val server = gattServer
+        val rxChar = serverRxCharacteristic
+        val ready = centralDevice != null && server != null && rxChar != null
+        return if (ready) {
+            notifyServerChunkAwaited(
+                peerToken,
+                requireNotNull(server),
+                requireNotNull(centralDevice),
+                requireNotNull(rxChar),
+                chunkBytes,
+            )
+        } else {
+            false
         }
-        return succeeded
+    }
+
+    private fun cleanupAfterWriteAttempt(
+        peerToken: String,
+        clientAttempted: Boolean,
+        clientSucceeded: Boolean,
+        serverSucceeded: Boolean,
+    ) {
+        val hasAnyLink = clientLinks.containsKey(peerToken) || subscribedCentrals.containsKey(peerToken)
+        when {
+            clientAttempted && !clientSucceeded && serverSucceeded -> evictClientLinkOnly(peerToken)
+            !clientSucceeded && !serverSucceeded && hasAnyLink -> evictStaleLink(peerToken)
+        }
     }
 
     private suspend fun writeClientChunkAwaited(
@@ -223,9 +295,37 @@ public class AndroidBleRadioBridge(
         return result
     }
 
+    private fun evictStaleHalfOpenLinks() {
+        val now = System.currentTimeMillis()
+        for ((token, startedAt) in connectingSinceMs.entries.toList()) {
+            if (!txCharacteristics.containsKey(token) && now - startedAt >= HALF_OPEN_TIMEOUT_MS) {
+                evictClientLinkOnly(token)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun evictClientLinkOnly(peerToken: String) {
+        val staleGatt = clientLinks.remove(peerToken)
+        connectingSinceMs.remove(peerToken)
+        discoveryStarted.remove(peerToken)
+        txCharacteristics.remove(peerToken)
+        pendingClientWrites.remove(peerToken)?.complete(false)
+        if (staleGatt != null && hasRequiredBlePermissions()) {
+            runCatching { staleGatt.disconnect() }
+            runCatching { staleGatt.close() }
+        }
+        if (!subscribedCentrals.containsKey(peerToken)) {
+            negotiatedMtus.remove(peerToken)
+            activeListener?.onPeerDisconnected(peerToken)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun evictStaleLink(peerToken: String) {
         val staleGatt = clientLinks.remove(peerToken)
+        connectingSinceMs.remove(peerToken)
+        discoveryStarted.remove(peerToken)
         txCharacteristics.remove(peerToken)
         subscribedCentrals.remove(peerToken)
         negotiatedMtus.remove(peerToken)
@@ -279,32 +379,37 @@ public class AndroidBleRadioBridge(
     private fun startAdvertising(
         adapter: BluetoothAdapter,
         ephemeralId: ByteArray,
+        includeScanResponse: Boolean,
     ) {
         val advertiser = adapter.bluetoothLeAdvertiser ?: return
         val settings =
             AdvertiseSettings
                 .Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                 .setConnectable(true)
-                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+                .setTimeout(0)
+                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
                 .build()
         val serviceUuid = ParcelUuid(BleMeshTransportModule.SERVICE_UUID)
-        // Primary ADV packet: 3 B flags + 18 B 128-bit UUID = 21 B (<= 31 B legacy BLE limit).
         val advertiseData =
             AdvertiseData
                 .Builder()
                 .setIncludeDeviceName(false)
                 .addServiceUuid(serviceUuid)
                 .build()
-        // Scan response packet: 2 B header + 16 B UUID + 8 B ephemeral ID = 26 B (<= 31 B limit).
-        val scanResponse =
-            AdvertiseData
-                .Builder()
-                .setIncludeDeviceName(false)
-                .addServiceData(serviceUuid, ephemeralId)
-                .build()
         runCatching { advertiser.stopAdvertising(advertiseCallback) }
-        advertiser.startAdvertising(settings, advertiseData, scanResponse, advertiseCallback)
+        isAdvertising = false
+        if (includeScanResponse) {
+            val scanResponse =
+                AdvertiseData
+                    .Builder()
+                    .setIncludeDeviceName(false)
+                    .addServiceData(serviceUuid, ephemeralId)
+                    .build()
+            advertiser.startAdvertising(settings, advertiseData, scanResponse, advertiseCallback)
+        } else {
+            advertiser.startAdvertising(settings, advertiseData, advertiseCallback)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -318,20 +423,84 @@ public class AndroidBleRadioBridge(
         val settings =
             ScanSettings
                 .Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .build()
         runCatching { scanner.stopScan(scanCallback) }
+        isScanning = true
         scanner.startScan(listOf(filter), settings, scanCallback)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun discoverServicesOnce(
+        token: String,
+        gatt: BluetoothGatt,
+    ) {
+        if (clientLinks[token] === gatt && discoveryStarted.add(token)) {
+            if (!runCatching { gatt.discoverServices() }.getOrDefault(false)) {
+                evictClientLinkOnly(token)
+            }
+        }
     }
 
     private fun safeChunkMtu(rawMtu: Int): Int = rawMtu.coerceIn(BleLinkFrameCodec.MIN_ATT_MTU, MAX_SAFE_CHUNK_MTU)
 
-    private val advertiseCallback =
-        object : AdvertiseCallback() {
-            override fun onStartFailure(errorCode: Int) {
-                // Non-fatal: scanning/client mode can still proceed even if peripheral adv fails.
+    private fun registerBluetoothStateReceiver() {
+        if (stateReceiverRegistered) return
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        runCatching {
+            ContextCompat.registerReceiver(appContext, btStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            stateReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterBluetoothStateReceiver() {
+        if (!stateReceiverRegistered) return
+        runCatching { appContext.unregisterReceiver(btStateReceiver) }
+        stateReceiverRegistered = false
+    }
+
+    private val btStateReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+                val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                if (state == BluetoothAdapter.STATE_ON) {
+                    activeListener?.onRadioStateChanged(true, hasRequiredBlePermissions())
+                    refreshDiscoveryIfIdle()
+                } else if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
+                    isAdvertising = false
+                    isScanning = false
+                    activeListener?.onRadioStateChanged(false, hasRequiredBlePermissions())
+                }
             }
         }
+
+    private val advertiseCallback =
+        object : AdvertiseCallback() {
+            override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+                isAdvertising = true
+            }
+
+            override fun onStartFailure(errorCode: Int) {
+                isAdvertising = false
+                if (!usedFallbackAdvertising) {
+                    usedFallbackAdvertising = true
+                    retryFallbackAdvertisingIfReady()
+                }
+            }
+        }
+
+    private fun retryFallbackAdvertisingIfReady() {
+        val adapter = bluetoothAdapter
+        val advId = lastEphemeralId
+        val ready = adapter?.isEnabled == true && advId != null && hasRequiredBlePermissions()
+        if (ready) {
+            startAdvertising(requireNotNull(adapter), requireNotNull(advId), includeScanResponse = false)
+        }
+    }
 
     private val scanCallback =
         object : ScanCallback() {
@@ -344,6 +513,8 @@ public class AndroidBleRadioBridge(
                 val token = device?.address
                 val readyForLink = device != null && token != null && hasRequiredBlePermissions()
                 if (readyForLink && !clientLinks.containsKey(token)) {
+                    connectingSinceMs[token] = System.currentTimeMillis()
+                    discoveryStarted.remove(token)
                     val gatt =
                         device.connectGatt(
                             appContext,
@@ -353,8 +524,14 @@ public class AndroidBleRadioBridge(
                         )
                     if (gatt != null) {
                         clientLinks[token] = gatt
+                    } else {
+                        connectingSinceMs.remove(token)
                     }
                 }
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                isScanning = false
             }
         }
 
@@ -452,18 +629,14 @@ public class AndroidBleRadioBridge(
             ) {
                 val token = gatt.device.address ?: return
                 if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                    if (!gatt.requestMtu(REQUESTED_ATT_MTU)) {
-                        gatt.discoverServices()
+                    val requested = runCatching { gatt.requestMtu(REQUESTED_ATT_MTU) }.getOrDefault(false)
+                    if (!requested) {
+                        discoverServicesOnce(token, gatt)
+                    } else {
+                        mainHandler.postDelayed({ discoverServicesOnce(token, gatt) }, MTU_FALLBACK_DELAY_MS)
                     }
                 } else {
-                    clientLinks.remove(token)
-                    txCharacteristics.remove(token)
-                    pendingClientWrites.remove(token)?.complete(false)
-                    runCatching { gatt.close() }
-                    if (!subscribedCentrals.containsKey(token)) {
-                        negotiatedMtus.remove(token)
-                        activeListener?.onPeerDisconnected(token)
-                    }
+                    evictClientLinkOnly(token)
                 }
             }
 
@@ -477,7 +650,7 @@ public class AndroidBleRadioBridge(
                 val safeMtu = safeChunkMtu(mtu)
                 negotiatedMtus[token] = safeMtu
                 activeListener?.onPeerMtuUpdated(token, safeMtu)
-                gatt.discoverServices()
+                discoverServicesOnce(token, gatt)
             }
 
             @SuppressLint("MissingPermission")
@@ -491,6 +664,7 @@ public class AndroidBleRadioBridge(
                 val rxChar = service?.getCharacteristic(BleMeshTransportModule.RX_CHARACTERISTIC_UUID)
                 if (status == BluetoothGatt.GATT_SUCCESS && txChar != null && rxChar != null) {
                     txCharacteristics[token] = txChar
+                    connectingSinceMs.remove(token)
                     gatt.setCharacteristicNotification(rxChar, true)
                     val cccd = rxChar.getDescriptor(BleMeshTransportModule.CCCD_UUID)
                     if (cccd != null) {
@@ -499,6 +673,8 @@ public class AndroidBleRadioBridge(
                         val mtu = safeChunkMtu(negotiatedMtus[token] ?: BleLinkFrameCodec.MIN_ATT_MTU)
                         activeListener?.onPeerConnected(token, mtu)
                     }
+                } else {
+                    evictClientLinkOnly(token)
                 }
             }
 
@@ -601,6 +777,8 @@ public class AndroidBleRadioBridge(
     private companion object {
         private const val REQUESTED_ATT_MTU: Int = 517
         private const val MAX_SAFE_CHUNK_MTU: Int = 247
-        private const val GATT_WRITE_TIMEOUT_MS: Long = 2_000L
+        private const val GATT_WRITE_TIMEOUT_MS: Long = 2_500L
+        private const val MTU_FALLBACK_DELAY_MS: Long = 1_200L
+        private const val HALF_OPEN_TIMEOUT_MS: Long = 8_000L
     }
 }

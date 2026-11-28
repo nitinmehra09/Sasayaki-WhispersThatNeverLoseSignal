@@ -89,6 +89,18 @@ public class NostrTransport(
     public fun currentProfile(): NostrLinkProfile = profile
 
     /**
+     * Re-attempts connecting any configured relays that dropped while Internet Mode is active.
+     * Strictly no-op when [InternetMode.OFF].
+     */
+    public suspend fun reconnectIfNeeded() {
+        mutex.withLock {
+            if (_state.value == TransportState.RUNNING && config.mode != InternetMode.OFF) {
+                reconnectRelaysLocked()
+            }
+        }
+    }
+
+    /**
      * Switches between [NostrLinkProfile.STANDARD] and [NostrLinkProfile.SATELLITE_SLOW_LINK] (Phase 7).
      * Never opens sockets while [InternetMode.OFF].
      */

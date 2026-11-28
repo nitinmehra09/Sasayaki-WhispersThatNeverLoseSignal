@@ -635,6 +635,22 @@ public class FakeMessagingService(
         messagesByContact.value = seeded.messagesByContact
     }
 
+    override suspend fun clearConversation(contactId: ContactId): ServiceResult<Unit> =
+        mutex.withLock {
+            messagesByContact.value = messagesByContact.value - contactId
+            unreadCounts.remove(contactId)
+            rebuildSnapshots()
+            ServiceResult.Success(Unit)
+        }
+
+    override suspend fun clearAllChatHistory(): ServiceResult<Unit> =
+        mutex.withLock {
+            messagesByContact.value = emptyMap()
+            unreadCounts.clear()
+            rebuildSnapshots()
+            ServiceResult.Success(Unit)
+        }
+
     private fun nextMessageId(): MessageId =
         MessageId(FakeIdentityCodec.deterministicHex(16, "msg-${messageCounter.getAndIncrement()}"))
 

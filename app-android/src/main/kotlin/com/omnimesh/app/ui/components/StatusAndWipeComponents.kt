@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.omnimesh.core.service.InternetConsentState
 import com.omnimesh.core.service.MeshStatus
+import com.omnimesh.core.service.TransportKind
 import kotlinx.coroutines.delay
 
 /**
@@ -43,6 +44,7 @@ public fun OmniMeshTopBar(
     isInternetMode: Boolean,
     title: String = "OmniMesh",
     navigationAction: (@Composable () -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
     onTripleTapLogo: () -> Unit,
 ) {
     var tapCount by remember { mutableIntStateOf(0) }
@@ -75,11 +77,15 @@ public fun OmniMeshTopBar(
         navigationIcon = {
             navigationAction?.invoke()
         },
+        actions = {
+            trailingAction?.invoke()
+        },
         colors =
             TopAppBarDefaults.topAppBarColors(
                 containerColor = containerColor,
                 titleContentColor = contentColor,
                 navigationIconContentColor = contentColor,
+                actionIconContentColor = contentColor,
             ),
     )
 }
@@ -101,14 +107,23 @@ public fun TransportStatusBanner(
     val bannerBg = if (isInternet) Color(0xFF991B1B) else MaterialTheme.colorScheme.primaryContainer
     val bannerFg = if (isInternet) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
 
+    val bleDetail = meshStatus.transports.firstOrNull { it.transport == TransportKind.BLE }?.detail
+    val relaySuffix =
+        if (consent.configuredRelays.isEmpty()) {
+            " • no relays (open Settings)"
+        } else {
+            " • ${meshStatus.connectedRelayCount}/${consent.configuredRelays.size} relays"
+        }
     val bannerText =
         when {
             consent.isBridging ->
-                "[NET] INTERNET MODE ON: messages may travel over the internet • BRIDGING for others"
+                "[NET] INTERNET MODE ON • BRIDGING$relaySuffix"
             isInternet ->
-                "[NET] INTERNET MODE ON: messages may travel over the internet"
+                "[NET] INTERNET MODE ON$relaySuffix"
             missingMeshPermissions ->
                 "[BLE] Bluetooth permission needed to find nearby phones"
+            bleDetail == "RADIO_DISABLED" ->
+                "[BLE] Bluetooth is OFF — turn on Bluetooth to connect nearby phones"
             else -> {
                 val queuedSuffix =
                     if (meshStatus.queuedOutboundCount > 0) {

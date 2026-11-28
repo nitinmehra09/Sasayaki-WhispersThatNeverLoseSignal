@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -214,6 +215,7 @@ private fun OmniMeshMainScaffold(
     onOpenOnboarding: () -> Unit,
 ) {
     val openContact = activeChatId?.let { id -> snapshot.contacts.firstOrNull { it.id.value == id } }
+    var showClearChatDialog by remember { mutableStateOf(false) }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -227,6 +229,12 @@ private fun OmniMeshMainScaffold(
                                 TextButton(
                                     onClick = { onOpenChat(null) },
                                 ) { Text("Back") }
+                            }
+                        },
+                    trailingAction =
+                        openContact?.let {
+                            {
+                                TextButton(onClick = { showClearChatDialog = true }) { Text("Clear Chat") }
                             }
                         },
                     onTripleTapLogo = onTriggerWipe,
@@ -283,6 +291,34 @@ private fun OmniMeshMainScaffold(
             }
         }
     }
+    if (showClearChatDialog && openContact != null) {
+        ClearChatConfirmDialog(
+            displayName = openContact.displayName,
+            onDismiss = { showClearChatDialog = false },
+            onConfirm = {
+                showClearChatDialog = false
+                scope.launch {
+                    service.clearConversation(openContact.id)
+                    snackbarHostState.showSnackbar("Chat history cleared")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ClearChatConfirmDialog(
+    displayName: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Clear chat history?") },
+        text = { Text("Delete all local messages with $displayName? Your contact and identity stay saved.") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Clear") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -390,6 +426,12 @@ private fun TabContentRoute(
                 onSelectInternetMode = onRequestModeChange,
                 onUpdateRelays = { relays ->
                     scope.launch { showErrorIfFailed(service.updateNostrRelays(relays), snackbarHostState) }
+                },
+                onClearAllChatHistory = {
+                    scope.launch {
+                        service.clearAllChatHistory()
+                        snackbarHostState.showSnackbar("All chat history cleared")
+                    }
                 },
                 onOpenBleSpike = onOpenBleSpike,
             )

@@ -92,6 +92,12 @@ public interface MessagingService {
     /** Clears the unread count for [contactId]. */
     public suspend fun markConversationRead(contactId: ContactId): ServiceResult<Unit>
 
+    /** Deletes local chat history messages for [contactId] while keeping the contact and identity intact. */
+    public suspend fun clearConversation(contactId: ContactId): ServiceResult<Unit> = ServiceResult.Success(Unit)
+
+    /** Deletes all local chat history messages across all conversations while keeping identity and contacts. */
+    public suspend fun clearAllChatHistory(): ServiceResult<Unit> = ServiceResult.Success(Unit)
+
     /**
      * Changes the global [InternetMode].
      * Enforces first-use and bridge disclosure gates on enable, and immediate socket/subscription
