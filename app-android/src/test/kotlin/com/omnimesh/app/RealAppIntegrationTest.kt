@@ -518,9 +518,10 @@ class RealAppIntegrationTest {
                 assertTrue(nodeA.updateNostrRelays(listOf("http://insecure.example")) is ServiceResult.Failure)
                 assertTrue(nodeA.updateNostrRelays(listOf("wss://relay.example.org")) is ServiceResult.Success)
 
-                // Verify Satellite slow-link bridge drops NostrTransport maxPayloadBytes to 256B
+                // Verify Satellite slow-link bridge drops NostrTransport maxPayloadBytes to 408B
+                // (fits minimum encrypted v1 chat + receipt frames while blocking 480B multi-fragment frames)
                 nodeA.setSatelliteSlowLink(true)
-                assertEquals(256, nodeA.activeNostrTransportOrNull?.maxPayloadBytes())
+                assertEquals(408, nodeA.activeNostrTransportOrNull?.maxPayloadBytes())
                 nodeA.setSatelliteSlowLink(false)
                 assertEquals(480, nodeA.activeNostrTransportOrNull?.maxPayloadBytes())
 

@@ -18,6 +18,12 @@ public enum class TransportId(
     FAKE(wireName = "fake", kind = TransportKind.UNKNOWN),
     BLE(wireName = "ble", kind = TransportKind.BLE),
     INTERNET_NOSTR(wireName = "internet-nostr", kind = TransportKind.INTERNET_NOSTR),
+    SNEAKERNET(wireName = "sneakernet", kind = TransportKind.SNEAKERNET),
+    QR_OPTICAL(wireName = "qr-optical", kind = TransportKind.QR_OPTICAL),
+    WIFI(wireName = "wifi", kind = TransportKind.WIFI),
+    AUDIO(wireName = "audio", kind = TransportKind.AUDIO),
+    LORA(wireName = "lora", kind = TransportKind.LORA),
+    RADIO_PUBLIC(wireName = "radio-public", kind = TransportKind.RADIO_PUBLIC),
 }
 
 /**

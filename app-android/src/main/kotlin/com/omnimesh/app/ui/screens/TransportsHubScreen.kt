@@ -1,28 +1,30 @@
 package com.omnimesh.app.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -34,61 +36,28 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.omnimesh.app.OmniMeshServiceLocator
 import com.omnimesh.app.network.ConnectivityProfileMode
 import com.omnimesh.app.network.SatelliteProfileController
 import com.omnimesh.app.service.BatteryDutyCyclePolicy
+import com.omnimesh.app.ui.qr.AnimatedQrDisplayDialog
+import com.omnimesh.app.ui.qr.QrScannerActivity
 import com.omnimesh.core.bundle.OmbBundleCodec
 import com.omnimesh.core.service.InternetConsentState
-import com.omnimesh.transport.audio.AudioNoiseFloor
-import com.omnimesh.transport.audio.UltrasonicAudioAdapter
-import com.omnimesh.transport.audio.UltrasonicModemBridge
-import com.omnimesh.transport.lora.LoraLinkMedium
-import com.omnimesh.transport.lora.LoraRegion
-import com.omnimesh.transport.lora.MeshtasticBridgeAdapter
-import com.omnimesh.transport.lora.MeshtasticLinkBridge
+import com.omnimesh.core.service.ServiceResult
+import com.omnimesh.core.transport.TransportId
 import com.omnimesh.transport.nfc.NfcContactExchangeAdapter
 import com.omnimesh.transport.qr.AnimatedQrFrame
 import com.omnimesh.transport.qr.AnimatedQrTransferController
-import com.omnimesh.transport.qr.FountainDecoderBridge
-import com.omnimesh.transport.radio.AcousticRadioModem
-import com.omnimesh.transport.radio.RadioPublicAudioAdapter
+import com.omnimesh.transport.radio.PublicRadioModeState
 import com.omnimesh.transport.sneakernet.SneakernetIoResult
 import com.omnimesh.transport.sneakernet.SneakernetStorageAdapter
-import com.omnimesh.transport.wifi.WifiUpgradeCoordinator
-
-private class TransportsHubControllers {
-    val qrController =
-        AnimatedQrTransferController(
-            FountainDecoderBridge { expectedLen, _, frames ->
-                if (frames.size >= 3) ByteArray(expectedLen) else null
-            },
-        )
-    val audioAdapter =
-        UltrasonicAudioAdapter(
-            object : UltrasonicModemBridge {
-                override suspend fun emitTonePayload(payload: ByteArray): Boolean = true
-            },
-        )
-    val loraAdapter =
-        MeshtasticBridgeAdapter(
-            object : MeshtasticLinkBridge {
-                override suspend fun sendPrivateAppPacket(encryptedPacket: ByteArray): Boolean = true
-            },
-        )
-    val radioAdapter =
-        RadioPublicAudioAdapter(
-            object : AcousticRadioModem {
-                override suspend fun modulatePublicFrame(bytes: ByteArray): Boolean = true
-            },
-        )
-    val satelliteController = SatelliteProfileController()
-}
+import kotlinx.coroutines.launch
 
 /**
- * Unified Person B Android UI hub for Phases 2–8 transport controls, banners, and diagnostics
- * (pre-gate scaffolds awaiting Person A's per-phase core codecs & physical hardware runs).
+ * Unified Android Pipes hub wiring Phases 2–8 transports to real codecs, storage, and hardware bridges.
  */
 @Composable
 public fun TransportsHubScreen(
@@ -96,99 +65,37 @@ public fun TransportsHubScreen(
     onOpenOnboarding: () -> Unit,
 ) {
     val context = LocalContext.current
-    val controllers = remember { TransportsHubControllers() }
-    var sneakernetStatus by rememberSaveable { mutableStateOf("Ready for .omb USB/SD/local file picker") }
-
-    val qrProgress by controllers.qrController.progress.collectAsStateWithLifecycle()
-    val audioCal by controllers.audioAdapter.calibration.collectAsStateWithLifecycle()
-    val loraStatus by controllers.loraAdapter.status.collectAsStateWithLifecycle()
-    val radioState by controllers.radioAdapter.state.collectAsStateWithLifecycle()
-    val satellitePolicy by controllers.satelliteController.policy.collectAsStateWithLifecycle()
-
-    val nfcAvailability = remember(context) { NfcContactExchangeAdapter.checkAvailability(context) }
-    val wifiCaps = remember(context) { WifiUpgradeCoordinator.inspectCapabilities(context) }
+    val satelliteController = remember { SatelliteProfileController() }
+    val satellitePolicy by satelliteController.policy.collectAsStateWithLifecycle()
     val batteryDecision = remember { BatteryDutyCyclePolicy.evaluate(batteryPercent = 80, isCharging = false) }
-
-    val exportLauncher =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument(SneakernetStorageAdapter.MIME_TYPE),
-        ) { uri ->
-            uri?.let { sneakernetStatus = exportSampleBundle(context.contentResolver, it) }
-        }
-    val importLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            uri?.let { sneakernetStatus = importBundleStatus(context.contentResolver, it) }
-        }
+    var radioActive by rememberSaveable { mutableStateOf(false) }
+    var radioReceiveOnly by rememberSaveable { mutableStateOf(true) }
+    var radioCallsign by rememberSaveable { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (radioState.isActive) {
-            item { AmberPublicRadioBanner(radioState.bannerText, radioState.receiveOnly, radioState.licensedCallsign) }
+        if (radioActive) {
+            item {
+                AmberPublicRadioBanner(
+                    bannerText = PublicRadioModeState.AMBER_BANNER_TEXT,
+                    receiveOnly = radioReceiveOnly,
+                    callsign = radioCallsign,
+                )
+            }
         }
+        item { Phase2ZeroRadioSection() }
+        item { Phase3WifiDirectSection() }
+        item { Phase4UltrasonicSection() }
+        item { Phase5LoraHardwareSection() }
         item {
-            Phase2ZeroRadioCard(
-                sneakernetStatus = sneakernetStatus,
-                qrProgress = qrProgress.progressFraction,
-                qrReceivedFrames = qrProgress.receivedUniqueFrames,
-                qrPaused = qrProgress.isPaused,
-                nfcAvailabilityText = nfcAvailability.name,
-                onExportOmb = {
-                    exportLauncher.launch(
-                        SneakernetStorageAdapter.defaultExportFileName(System.currentTimeMillis() / 1_000L),
-                    )
+            Phase6RadioAudioSection(
+                onRadioBannerStateChanged = { active, rxOnly, callsign ->
+                    radioActive = active
+                    radioReceiveOnly = rxOnly
+                    radioCallsign = callsign
                 },
-                onImportOmb = { importLauncher.launch(arrayOf("*/*")) },
-                onSimulateQrFrame = {
-                    val idx = qrProgress.receivedUniqueFrames
-                    val frame = AnimatedQrFrame("demo-qr", 2_048, "abcd", idx, 3, ByteArray(350) { idx.toByte() })
-                    controllers.qrController.onScannedQrText(frame.encodeToQrText())
-                },
-                onToggleQrPause = {
-                    if (qrProgress.isPaused) controllers.qrController.resume() else controllers.qrController.pause()
-                },
-                onResetQr = { controllers.qrController.reset() },
-            )
-        }
-        item {
-            Phase3And4Card(
-                supportsWifiDirect = wifiCaps.supportsWifiDirect,
-                supportsWifiAware = wifiCaps.supportsWifiAware,
-                audioNoiseFloor = audioCal.noiseFloor,
-                audioVolumePercent = (audioCal.volumeFraction * 100).toInt(),
-                onCycleNoise = {
-                    val next =
-                        if (audioCal.noiseFloor == AudioNoiseFloor.QUIET_OPTIMAL) {
-                            AudioNoiseFloor.MODERATE_RETRY_LIKELY
-                        } else {
-                            AudioNoiseFloor.QUIET_OPTIMAL
-                        }
-                    controllers.audioAdapter.updateCalibration(
-                        audioCal.volumeFraction,
-                        next,
-                        audioCal.micPermissionGranted,
-                    )
-                },
-            )
-        }
-        item {
-            Phase5LoraCard(
-                pairedNode = loraStatus.pairedNodeName,
-                region = loraStatus.region,
-                airtimeWarning = loraStatus.isAirtimeWarningActive,
-                onSelectRegion = controllers.loraAdapter::selectRegion,
-                onToggleMockPair = { toggleMockLoraPair(controllers.loraAdapter, loraStatus.pairedNodeName) },
-            )
-        }
-        item {
-            Phase6RadioCard(
-                isActive = radioState.isActive,
-                receiveOnly = radioState.receiveOnly,
-                canTransmit = radioState.canTransmit,
-                onStartReceiveOnly = { controllers.radioAdapter.startReceiveOnly() },
-                onEnableLicensedTx = { callsign -> controllers.radioAdapter.enableLicensedTransmit(callsign, true) },
-                onStop = { controllers.radioAdapter.stop() },
             )
         }
         item {
@@ -199,7 +106,7 @@ public fun TransportsHubScreen(
                 batteryTier = batteryDecision.tier.name,
                 onSelectProfile = { mode ->
                     val evaluated =
-                        controllers.satelliteController.evaluate(
+                        satelliteController.evaluate(
                             internetMode = consent.mode,
                             profileMode = mode,
                             osDetectedSatellite = SatelliteProfileController.detectOsSatelliteTransport(context),
@@ -212,51 +119,150 @@ public fun TransportsHubScreen(
     }
 }
 
-private fun exportSampleBundle(
-    contentResolver: android.content.ContentResolver,
-    uri: android.net.Uri,
-): String {
-    val sample = SneakernetStorageAdapter.OMB_MAGIC + "phase2-sample-bundle".encodeToByteArray()
-    return when (val res = SneakernetStorageAdapter.exportBundle(contentResolver, uri, sample)) {
-        is SneakernetIoResult.Success -> "Exported ${res.value}B .omb bundle"
-        is SneakernetIoResult.Failure -> "Export failed: ${res.reason}"
+@Composable
+private fun Phase2ZeroRadioSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var sneakernetStatus by rememberSaveable { mutableStateOf("Ready for .omb USB/SD/local file picker") }
+    var qrStatus by rememberSaveable { mutableStateOf("Ready to show or scan Animated Fountain QR") }
+    var outgoingQrFrames by remember { mutableStateOf<List<AnimatedQrFrame>>(emptyList()) }
+    val nfcAvailability = remember(context) { NfcContactExchangeAdapter.checkAvailability(context) }
+
+    val exportLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument(SneakernetStorageAdapter.MIME_TYPE),
+        ) { uri ->
+            uri?.let { scope.launch { sneakernetStatus = exportRealQueuedBundle(context.contentResolver, it) } }
+        }
+    val importLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let { scope.launch { sneakernetStatus = importBundleIntoChat(context.contentResolver, it) } }
+        }
+    val fountainScannerLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val reconstructed = result.data?.getByteArrayExtra(QrScannerActivity.EXTRA_RECONSTRUCTED_BYTES)
+            val scannedCount = result.data?.getIntExtra(QrScannerActivity.EXTRA_FOUNTAIN_FRAMES_SCANNED, 0) ?: 0
+            if (result.resultCode == Activity.RESULT_OK && reconstructed != null) {
+                scope.launch {
+                    val outcome = ingestImportedOmbWithCore(reconstructed, TransportId.QR_OPTICAL)
+                    qrStatus = "Scanned $scannedCount fountain frame(s) -> $outcome"
+                }
+            }
+        }
+    val launchFountainScanner = {
+        val intent =
+            Intent(context, QrScannerActivity::class.java)
+                .putExtra(QrScannerActivity.EXTRA_SCAN_MODE, QrScannerActivity.MODE_FOUNTAIN_STREAM)
+        fountainScannerLauncher.launch(intent)
+    }
+    val cameraPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) launchFountainScanner() else qrStatus = "Camera permission needed to scan Animated QR"
+        }
+
+    Phase2ZeroRadioCard(
+        sneakernetStatus = sneakernetStatus,
+        qrStatus = qrStatus,
+        nfcAvailabilityText = nfcAvailability.name,
+        onExportOmb = {
+            exportLauncher.launch(
+                SneakernetStorageAdapter.defaultExportFileName(System.currentTimeMillis() / 1_000L),
+            )
+        },
+        onImportOmb = { importLauncher.launch(arrayOf("*/*")) },
+        onShowAnimatedQr = {
+            scope.launch {
+                val (frames, status) = prepareAnimatedQrStream()
+                outgoingQrFrames = frames
+                qrStatus = status
+            }
+        },
+        onScanAnimatedQr = {
+            val hasCam =
+                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+            if (hasCam) launchFountainScanner() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        },
+    )
+    if (outgoingQrFrames.isNotEmpty()) {
+        AnimatedQrDisplayDialog(frames = outgoingQrFrames, onDismiss = { outgoingQrFrames = emptyList() })
     }
 }
 
-private fun importBundleStatus(
+private suspend fun prepareAnimatedQrStream(): Pair<List<AnimatedQrFrame>, String> {
+    val svc = OmniMeshServiceLocator.androidServiceOrNull
+    val crypto = OmniMeshServiceLocator.activeCryptoOrNull
+    return if (svc == null || crypto == null) {
+        emptyList<AnimatedQrFrame>() to "Real runtime inactive"
+    } else {
+        when (val exported = svc.exportPendingOmbBundle()) {
+            is ServiceResult.Failure -> emptyList<AnimatedQrFrame>() to "No queued messages: ${exported.error}"
+            is ServiceResult.Success -> {
+                val frames =
+                    AnimatedQrTransferController.encodePayloadToQrFrames(
+                        crypto = crypto,
+                        payloadBytes = exported.value,
+                        blockSize = 320,
+                        repairFrameCount = 12,
+                    )
+                frames to "Streaming ${frames.size} fountain QR frames (${exported.value.size} B)"
+            }
+        }
+    }
+}
+
+private suspend fun exportRealQueuedBundle(
+    contentResolver: android.content.ContentResolver,
+    uri: android.net.Uri,
+): String {
+    val androidService = OmniMeshServiceLocator.androidServiceOrNull
+    return if (androidService == null) {
+        "Real messaging service inactive (cannot export queued messages)"
+    } else {
+        when (val exported = androidService.exportPendingOmbBundle()) {
+            is ServiceResult.Failure -> "Export skipped: ${exported.error}"
+            is ServiceResult.Success ->
+                when (val io = SneakernetStorageAdapter.exportBundle(contentResolver, uri, exported.value)) {
+                    is SneakernetIoResult.Success -> "Exported signed ${io.value}B .omb bundle of queued messages"
+                    is SneakernetIoResult.Failure -> "File write failed: ${io.reason}"
+                }
+        }
+    }
+}
+
+private suspend fun importBundleIntoChat(
     contentResolver: android.content.ContentResolver,
     uri: android.net.Uri,
 ): String =
     when (val res = SneakernetStorageAdapter.importBundle(contentResolver, uri)) {
-        is SneakernetIoResult.Success -> validateImportedOmbWithCore(res.value)
+        is SneakernetIoResult.Success -> ingestImportedOmbWithCore(res.value)
         is SneakernetIoResult.Failure -> "Import rejected: ${res.reason}"
     }
 
-private fun validateImportedOmbWithCore(rawBytes: ByteArray): String {
+private suspend fun ingestImportedOmbWithCore(
+    rawBytes: ByteArray,
+    transportId: TransportId = TransportId.SNEAKERNET,
+): String {
+    val androidService = OmniMeshServiceLocator.androidServiceOrNull
     val crypto = OmniMeshServiceLocator.activeCryptoOrNull
-    return if (crypto == null) {
-        "Pre-validated ${rawBytes.size}B .omb bundle (real crypto inactive in preview mode)"
-    } else {
-        runCatching {
-            OmbBundleCodec.importAndValidateBundle(crypto, rawBytes, System.currentTimeMillis())
-        }.fold(
-            onSuccess = { bundle ->
-                "Verified signed .omb bundle (${bundle.frames.size} frame(s), ${rawBytes.size}B)"
-            },
-            onFailure = { err -> "Signature/structure rejected: ${err.message}" },
-        )
-    }
-}
-
-private fun toggleMockLoraPair(
-    adapter: MeshtasticBridgeAdapter,
-    currentNode: String?,
-) {
-    if (currentNode == null) {
-        adapter.pairNode("Meshtastic-ESP32", LoraLinkMedium.BLUETOOTH_LE)
-        adapter.updateTelemetry(-96, 7.5f, 6f, 2f)
-    } else {
-        adapter.unpairNode()
+    return when {
+        androidService != null ->
+            when (val res = androidService.importOmbBundle(rawBytes, transportId)) {
+                is ServiceResult.Success -> {
+                    val r = res.value
+                    "Imported ${r.validatedFrames} frame(s): " +
+                        "${r.newlyDeliveredMessages} msg(s) delivered, ${r.duplicatesDropped} duplicate(s) skipped"
+                }
+                is ServiceResult.Failure -> "Import rejected: ${res.error}"
+            }
+        crypto != null ->
+            runCatching {
+                OmbBundleCodec.importAndValidateBundle(crypto, rawBytes, System.currentTimeMillis())
+            }.fold(
+                onSuccess = { b -> "Verified signed .omb (${b.frames.size} frame(s))" },
+                onFailure = { err -> "Signature/structure rejected: ${err.message}" },
+            )
+        else -> "Pre-validated ${rawBytes.size}B .omb bundle (real runtime inactive)"
     }
 }
 
@@ -290,15 +296,12 @@ private fun AmberPublicRadioBanner(
 @Composable
 private fun Phase2ZeroRadioCard(
     sneakernetStatus: String,
-    qrProgress: Float,
-    qrReceivedFrames: Int,
-    qrPaused: Boolean,
+    qrStatus: String,
     nfcAvailabilityText: String,
     onExportOmb: () -> Unit,
     onImportOmb: () -> Unit,
-    onSimulateQrFrame: () -> Unit,
-    onToggleQrPause: () -> Unit,
-    onResetQr: () -> Unit,
+    onShowAnimatedQr: () -> Unit,
+    onScanAnimatedQr: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -311,136 +314,20 @@ private fun Phase2ZeroRadioCard(
                 Button(onClick = onExportOmb) { Text("Export .omb") }
                 OutlinedButton(onClick = onImportOmb) { Text("Import .omb") }
             }
-            Text("Animated QR Progress: $qrReceivedFrames frames (${(qrProgress * 100).toInt()}%)")
-            LinearProgressIndicator(progress = { qrProgress }, modifier = Modifier.fillMaxWidth())
+            Text(qrStatus, style = MaterialTheme.typography.bodySmall)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(onClick = onSimulateQrFrame) { Text("+ QR Frame") }
-                OutlinedButton(onClick = onToggleQrPause) { Text(if (qrPaused) "Resume QR" else "Pause QR") }
-                OutlinedButton(onClick = onResetQr) { Text("Reset") }
+                Button(onClick = onShowAnimatedQr) { Text("Show Animated QR") }
+                OutlinedButton(onClick = onScanAnimatedQr) { Text("Scan Animated QR") }
             }
-            Text(
-                text = "NFC Contact (< 1 KB): $nfcAvailabilityText (Static QR fallback ready)",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
-}
-
-@Composable
-private fun Phase3And4Card(
-    supportsWifiDirect: Boolean,
-    supportsWifiAware: Boolean,
-    audioNoiseFloor: AudioNoiseFloor,
-    audioVolumePercent: Int,
-    onCycleNoise: () -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Phase 3 — Wi-Fi Upgrade & Phase 4 — Ultrasonic Audio", style = MaterialTheme.typography.titleMedium)
             Text(
                 text =
-                    "Wi-Fi Direct: $supportsWifiDirect | Wi-Fi Aware: $supportsWifiAware " +
-                        "(resumable chunks; images <= 1600 px)",
+                    "NFC Contact (< 1 KB): $nfcAvailabilityText — tap tag anytime " +
+                        "(Static QR fallback in Contacts)",
                 style = MaterialTheme.typography.bodySmall,
             )
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                Text(
-                    text =
-                        "EXPERIMENTAL • Ultrasonic Audio (~50–64 B) • " +
-                            "Vol $audioVolumePercent% • ${audioNoiseFloor.name}",
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(8.dp),
-                )
-            }
-            OutlinedButton(onClick = onCycleNoise) { Text("Calibrate Noise Floor") }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Phase5LoraCard(
-    pairedNode: String?,
-    region: LoraRegion,
-    airtimeWarning: Boolean,
-    onSelectRegion: (LoraRegion) -> Unit,
-    onToggleMockPair: () -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Phase 5 — LoRa / Meshtastic Bridge (Hardware)", style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = "Node: ${pairedNode ?: "Not paired"} | Region: ${region.label} | Max packet: 200 B",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (airtimeWarning) {
-                Text(
-                    text = "Airtime duty-cycle warning active",
-                    color = Color(0xFFB91C1C),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Button(onClick = onToggleMockPair) { Text(if (pairedNode == null) "Pair Node" else "Unpair") }
-                listOf(LoraRegion.IN_865, LoraRegion.EU_868, LoraRegion.US_915).forEach { band ->
-                    OutlinedButton(onClick = { onSelectRegion(band) }) { Text(band.name) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Phase6RadioCard(
-    isActive: Boolean,
-    receiveOnly: Boolean,
-    canTransmit: Boolean,
-    onStartReceiveOnly: () -> Unit,
-    onEnableLicensedTx: (String) -> Unit,
-    onStop: () -> Unit,
-) {
-    var callsign by rememberSaveable { mutableStateOf("") }
-    val modeLabel =
-        when {
-            !isActive -> "Stopped"
-            receiveOnly -> "Receive-Only"
-            else -> "Licensed TX"
-        }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "Phase 6 — Radio Audio (Separate Signed-Only Public Mode)",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                text = "Receive-first default. Encrypted traffic is strictly forbidden on amateur bands.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onStartReceiveOnly) { Text("Receive-Only") }
-                if (isActive) {
-                    OutlinedButton(onClick = onStop) { Text("Stop Radio") }
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = callsign,
-                    onValueChange = { callsign = it },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Licensed Callsign") },
-                    singleLine = true,
-                )
-                OutlinedButton(onClick = { onEnableLicensedTx(callsign) }, enabled = callsign.isNotBlank()) {
-                    Text(if (canTransmit) "TX Ready" else "Enable TX")
-                }
-            }
-            Text("Mode: $modeLabel", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

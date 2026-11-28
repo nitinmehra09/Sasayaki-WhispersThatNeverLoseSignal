@@ -112,6 +112,15 @@ public interface QueueDao {
         limit: Int,
     ): List<QueueEntryEntity>
 
+    @Query(
+        "SELECT * FROM outbound_queue WHERE (expires_at_ms + 300000) >= :nowWallMs " +
+            "AND status IN ('QUEUED', 'SENT', 'SENT_UNCONFIRMED') ORDER BY created_at_ms ASC LIMIT :limit",
+    )
+    public suspend fun listPendingEntries(
+        nowWallMs: Long,
+        limit: Int,
+    ): List<QueueEntryEntity>
+
     @Query("SELECT * FROM queue_fragments WHERE entry_key_hex = :entryKeyHex ORDER BY frag_index ASC")
     public suspend fun getFragments(entryKeyHex: String): List<QueueFragmentEntity>
 

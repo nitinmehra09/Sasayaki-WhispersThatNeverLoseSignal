@@ -40,13 +40,21 @@ public data class NostrLinkProfile(
             )
 
         /**
-         * Satellite-backed / constrained NTN profile: tiny payloads, longer timeouts,
-         * bridging disabled, and large file transfers disabled. Still honors global InternetMode opt-in.
+         * Minimum valid encrypted v1 wire frame size (`32 B` header + `320 B` smallest padding bucket +
+         * `56 B` ephemeral X25519 + AEAD overhead = `408 B`). Allows short encrypted chat messages and
+         * signed delivery receipts over Satellite Slow-Link while blocking multi-fragment `480 B` frames.
+         */
+        public const val SATELLITE_SLOW_LINK_MAX_FRAME_BYTES: Int = 408
+
+        /**
+         * Satellite-backed / constrained NTN profile: allows single-fragment short messages & receipts
+         * (`408 B` wire frame), longer timeouts, bridging disabled, and large file transfers disabled.
+         * Still honors global InternetMode opt-in.
          */
         public val SATELLITE_SLOW_LINK: NostrLinkProfile =
             NostrLinkProfile(
                 name = "satellite-slow-link",
-                maxFrameBytes = 256,
+                maxFrameBytes = SATELLITE_SLOW_LINK_MAX_FRAME_BYTES,
                 connectTimeoutMs = 30_000L,
                 publishTimeoutMs = 20_000L,
                 allowBridging = false,

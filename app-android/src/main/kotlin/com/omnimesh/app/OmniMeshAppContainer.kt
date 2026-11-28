@@ -17,6 +17,7 @@ import com.omnimesh.core.crypto.KeyStore
 import com.omnimesh.core.crypto.OmniClock
 import com.omnimesh.core.crypto.SystemOmniClock
 import com.omnimesh.core.rotation.KeyRotationStatement
+import com.omnimesh.core.routing.OmbImportReport
 import com.omnimesh.core.service.ChatMessage
 import com.omnimesh.core.service.ContactId
 import com.omnimesh.core.service.ContactRecord
@@ -31,6 +32,8 @@ import com.omnimesh.core.service.MessagingService
 import com.omnimesh.core.service.ServiceError
 import com.omnimesh.core.service.ServiceResult
 import com.omnimesh.core.service.WipeState
+import com.omnimesh.core.transport.Transport
+import com.omnimesh.core.transport.TransportId
 import com.omnimesh.transport.ble.AndroidBleRadioBridge
 import com.omnimesh.transport.ble.BleMeshTransport
 import com.omnimesh.transport.ble.BleRadioBridge
@@ -65,6 +68,7 @@ public data class AndroidRuntimeDependencies(
     val wrappingCipherFactory: () -> KeyWrappingCipher = { HardwareAndroidKeyStoreCipher() },
     val bleRadioBridgeFactory: (Context) -> BleRadioBridge = { ctx -> AndroidBleRadioBridge(ctx) },
     val nostrTransportFactory: () -> NostrTransport = { NostrTransport() },
+    val extraTransportsFactory: () -> List<Transport> = { emptyList() },
     val databaseOpener: suspend (Context, KeyStore) -> OmniMeshDatabase = { ctx, ks ->
         OmniMeshDatabase.openEncrypted(ctx, ks)
     },
@@ -150,6 +154,49 @@ public class AndroidOmniMeshService(
 
     public val activeCryptoOrNull: CryptoBackend?
         get() = activeSession?.crypto
+
+    public val activeKeyStoreOrNull: KeyStore?
+        get() = activeSession?.keyStore
+
+    /**
+     * Phase 2 Sneakernet / Animated QR: exports all currently queued non-expired encrypted frames
+     * into a signed `.omb` bundle ready for USB/SD export or fountain QR streaming.
+     */
+    public suspend fun exportPendingOmbBundle(): ServiceResult<ByteArray> =
+        withActiveCore { core ->
+            runCatching { core.bundleBridge.exportPendingOmbBundle() }.fold(
+                onSuccess = { ServiceResult.Success(it) },
+                onFailure = { ServiceResult.Failure(ServiceError.InvalidInput(it.message ?: "Export failed")) },
+            )
+        }
+
+    /**
+     * Phase 2 Sneakernet / Animated QR: validates a signed `.omb` bundle, deduplicates frames,
+     * and delivers recipient messages directly into chat (or queues relay frames).
+     */
+    public suspend fun importOmbBundle(
+        rawBundle: ByteArray,
+        transportId: TransportId = TransportId.SNEAKERNET,
+    ): ServiceResult<OmbImportReport> =
+        withActiveCore { core ->
+            runCatching { core.bundleBridge.importOmbBundle(rawBundle, transportId) }.fold(
+                onSuccess = { ServiceResult.Success(it) },
+                onFailure = { ServiceResult.Failure(ServiceError.InvalidInput(it.message ?: "Import failed")) },
+            )
+        }
+
+    /**
+     * Ingests a raw encrypted wire frame from an out-of-band transport (Wi-Fi Direct, Audio, LoRa).
+     */
+    public suspend fun ingestExternalWireFrame(
+        transportId: TransportId,
+        rawFrame: ByteArray,
+        peerHint: String,
+    ): ServiceResult<Unit> =
+        withActiveCore { core ->
+            core.bundleBridge.ingestExternalWireFrame(transportId, rawFrame, peerHint)
+            ServiceResult.Success(Unit)
+        }
 
     /**
      * Bridges Phase 7 [com.omnimesh.app.network.SatelliteProfileController] into Person A's
@@ -352,6 +399,7 @@ public class AndroidOmniMeshService(
         val db = dependencies.databaseOpener(ctx, keyStore)
         val bleTransport = BleMeshTransport(dependencies.bleRadioBridgeFactory(ctx))
         val nostrTransport = dependencies.nostrTransportFactory()
+        val extraTransports = dependencies.extraTransportsFactory()
         nostrTransport.setLinkProfile(desiredLinkProfile)
         val core =
             CoreMessagingService(
@@ -363,7 +411,7 @@ public class AndroidOmniMeshService(
                 seenCache = RoomSeenCache(db),
                 contactStore = RoomContactStore(db),
                 settingsStore = RoomSettingsStore(db),
-                transports = listOf(bleTransport, nostrTransport),
+                transports = listOf(bleTransport, nostrTransport) + extraTransports,
                 scope = scope,
                 initialDisplayName = dependencies.initialDisplayName,
             )

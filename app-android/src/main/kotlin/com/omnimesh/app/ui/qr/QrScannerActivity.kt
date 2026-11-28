@@ -32,19 +32,27 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.omnimesh.app.OmniMeshServiceLocator
+import com.omnimesh.transport.qr.AnimatedQrTransferController
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Lightweight built-in Camera2 + ZXing real-time QR code scanner for importing OmniMesh contact cards
- * without adding external camera/ML dependencies.
+ * Built-in Camera2 + ZXing real-time QR code scanner supporting both:
+ * 1. [MODE_SINGLE_CONTACT] — imports a single static OmniMesh contact QR code.
+ * 2. [MODE_FOUNTAIN_STREAM] — continuously scans rateless LT fountain `OMQR1|...` frames,
+ *    shows live frame progress, tolerates dropped frames, and returns reconstructed payload bytes.
  */
 public class QrScannerActivity : ComponentActivity() {
     private lateinit var textureView: TextureView
+    private lateinit var statusLabel: TextView
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var imageReader: ImageReader? = null
+
+    private var scanMode: String = MODE_SINGLE_CONTACT
+    private var fountainController: AnimatedQrTransferController? = null
 
     private val deliveredResult = AtomicBoolean(false)
     private val qrReader = QRCodeReader()
@@ -55,6 +63,16 @@ public class QrScannerActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             finish()
             return
+        }
+        scanMode = intent.getStringExtra(EXTRA_SCAN_MODE) ?: MODE_SINGLE_CONTACT
+        if (scanMode == MODE_FOUNTAIN_STREAM) {
+            val crypto = OmniMeshServiceLocator.activeCryptoOrNull
+            if (crypto == null) {
+                finish()
+                return
+            }
+            fountainController =
+                AnimatedQrTransferController(AnimatedQrTransferController.coreFountainDecoderBridge(crypto))
         }
         setContentView(buildScannerLayout())
     }
@@ -84,12 +102,17 @@ public class QrScannerActivity : ComponentActivity() {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(48, 96, 48, 96)
+                setPadding(48, 72, 48, 72)
                 setBackgroundColor(OVERLAY_BG_COLOR)
             }
-        val title =
+        statusLabel =
             TextView(this).apply {
-                text = "Point camera at an OmniMesh Contact QR code"
+                text =
+                    if (scanMode == MODE_FOUNTAIN_STREAM) {
+                        "Point camera at Animated Fountain QR stream (0 frames)"
+                    } else {
+                        "Point camera at an OmniMesh Contact QR code"
+                    }
                 setTextColor(TEXT_COLOR_WHITE)
                 textSize = TITLE_TEXT_SIZE_SP
                 gravity = Gravity.CENTER
@@ -102,7 +125,7 @@ public class QrScannerActivity : ComponentActivity() {
                     finish()
                 }
             }
-        overlay.addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        overlay.addView(statusLabel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         overlay.addView(cancelButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         val overlayParams = FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM)
         root.addView(overlay, overlayParams)
@@ -228,15 +251,40 @@ public class QrScannerActivity : ComponentActivity() {
         try {
             if (!deliveredResult.get()) {
                 val decoded = decodeQrFromYuvImage(image)
-                if (decoded != null && deliveredResult.compareAndSet(false, true)) {
-                    runOnUiThread {
-                        setResult(RESULT_OK, Intent().putExtra(EXTRA_SCANNED_QR, decoded))
-                        finish()
-                    }
+                if (decoded != null) {
+                    handleDecodedQrText(decoded)
                 }
             }
         } finally {
             image.close()
+        }
+    }
+
+    private fun handleDecodedQrText(decoded: String) {
+        val controller = fountainController
+        if (scanMode == MODE_FOUNTAIN_STREAM && controller != null) {
+            val reconstructed = controller.onScannedQrText(decoded)
+            val progress = controller.progress.value
+            val pct = (progress.progressFraction * 100).toInt()
+            runOnUiThread {
+                statusLabel.text =
+                    "Fountain QR: ${progress.receivedUniqueFrames}/${progress.minRequiredFrames} frames ($pct%)"
+            }
+            if (reconstructed != null && deliveredResult.compareAndSet(false, true)) {
+                runOnUiThread {
+                    val data =
+                        Intent()
+                            .putExtra(EXTRA_RECONSTRUCTED_BYTES, reconstructed)
+                            .putExtra(EXTRA_FOUNTAIN_FRAMES_SCANNED, progress.receivedUniqueFrames)
+                    setResult(RESULT_OK, data)
+                    finish()
+                }
+            }
+        } else if (deliveredResult.compareAndSet(false, true)) {
+            runOnUiThread {
+                setResult(RESULT_OK, Intent().putExtra(EXTRA_SCANNED_QR, decoded))
+                finish()
+            }
         }
     }
 
@@ -307,7 +355,12 @@ public class QrScannerActivity : ComponentActivity() {
     }
 
     public companion object {
+        public const val EXTRA_SCAN_MODE: String = "com.omnimesh.app.EXTRA_SCAN_MODE"
+        public const val MODE_SINGLE_CONTACT: String = "single_contact"
+        public const val MODE_FOUNTAIN_STREAM: String = "fountain_stream"
         public const val EXTRA_SCANNED_QR: String = "com.omnimesh.app.EXTRA_SCANNED_QR"
+        public const val EXTRA_RECONSTRUCTED_BYTES: String = "com.omnimesh.app.EXTRA_RECONSTRUCTED_BYTES"
+        public const val EXTRA_FOUNTAIN_FRAMES_SCANNED: String = "com.omnimesh.app.EXTRA_FOUNTAIN_FRAMES_SCANNED"
         private const val SCAN_WIDTH: Int = 640
         private const val SCAN_HEIGHT: Int = 480
         private const val MAX_READER_IMAGES: Int = 2

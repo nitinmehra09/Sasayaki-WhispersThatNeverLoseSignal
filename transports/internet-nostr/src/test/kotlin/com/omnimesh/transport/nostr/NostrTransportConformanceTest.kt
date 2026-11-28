@@ -221,16 +221,17 @@ class NostrTransportConformanceTest {
                 val pub2 = relay.receivedEvents[1]["pubkey"]!!.jsonPrimitive.content
                 assertNotEquals(pub1, pub2, "Each Nostr event MUST use a fresh throwaway secp256k1 key")
 
-                // Phase 7 Satellite Slow-Link profile disables bridging and lowers maxPayloadBytes to 256B
+                // Phase 7 Satellite Slow-Link profile disables bridging and caps frames at 408B
+                // (allows minimum encrypted v1 chat messages & signed receipts while blocking 480B multi-frag)
                 val bridgeCfg = NostrSubscriptionConfig(InternetMode.BRIDGE, listOf(wsUrl), setOf("om1-m-a"))
                 transport.configure(bridgeCfg)
                 transport.setLinkProfile(NostrLinkProfile.SATELLITE_SLOW_LINK)
-                assertEquals(256, transport.maxPayloadBytes())
+                assertEquals(NostrLinkProfile.SATELLITE_SLOW_LINK_MAX_FRAME_BYTES, transport.maxPayloadBytes())
                 assertTrue(transport.sendBridged(byteArrayOf(0x01), expSec) is SendResult.Unavailable)
-                val bigRes = transport.sendAddressed(ByteArray(300) { 0x11 }, "om1-m-b", expSec)
+                val bigRes = transport.sendAddressed(ByteArray(480) { 0x11 }, "om1-m-b", expSec)
                 assertTrue(bigRes is SendResult.PermanentFailure)
-                val smallRes = transport.sendAddressed(ByteArray(120) { 0x22 }, "om1-m-b", expSec)
-                assertTrue(smallRes is SendResult.Sent)
+                val minEncryptedRes = transport.sendAddressed(ByteArray(408) { 0x22 }, "om1-m-b", expSec)
+                assertTrue(minEncryptedRes is SendResult.Sent)
 
                 // Transitioning back to OFF closes all sockets immediately
                 transport.configure(offCfg)

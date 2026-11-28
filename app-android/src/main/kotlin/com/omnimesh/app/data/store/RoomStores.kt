@@ -269,6 +269,11 @@ public class RoomQueueStore(
         limit: Int,
     ): List<QueueEntry> = queueDao.listDueEntries(nowWallMs, limit).map { it.toModel() }
 
+    override suspend fun listPendingEntries(
+        nowWallMs: Long,
+        limit: Int,
+    ): List<QueueEntry> = queueDao.listPendingEntries(nowWallMs, limit).map { it.toModel() }
+
     override suspend fun getFragments(msgId: Bytes): List<StoredWireFragment> =
         queueDao.getFragments(msgId.toHexLower()).map { it.toModel() }
 

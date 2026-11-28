@@ -9,6 +9,7 @@ import com.omnimesh.core.envelope.ContactCardUriCodec
 import com.omnimesh.core.envelope.ProtocolConstants
 import com.omnimesh.core.envelope.ProtocolException
 import com.omnimesh.core.routing.MeshRouter
+import com.omnimesh.core.routing.OmbBundleBridge
 import com.omnimesh.core.store.AppSettings
 import com.omnimesh.core.store.Bytes
 import com.omnimesh.core.store.ContactStore
@@ -64,6 +65,15 @@ public class CoreMessagingService(
             contactStore = contactStore,
             settingsStore = settingsStore,
             transports = transports,
+        )
+
+    public val bundleBridge: OmbBundleBridge =
+        OmbBundleBridge(
+            crypto = crypto,
+            clock = clock,
+            keyStore = keyStore,
+            queueStore = queueStore,
+            router = router,
         )
 
     private var displayName: String = initialDisplayName

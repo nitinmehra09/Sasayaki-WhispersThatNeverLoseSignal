@@ -76,19 +76,73 @@
     - `:app-android:assembleDebug`: **PASSED** (`app-android-debug.apk`, 29,936,998 bytes)
     - `:app-android:assembleRelease` (R8 minification + resource shrinking + `lintVitalRelease`): **PASSED** (`app-android-release-unsigned.apk`, 18,022,003 bytes)
     - `python docs/vectors/verify_vectors.py`: **PASSED**
+- **All 8 Known Transport Gaps + Phase 8 Key Rotation UI + iOS Wire Header Parity (branch `integration/complete-all-transports` off `main` `e2de837`, awaiting user merge & physical hardware acceptance):**
+  - **Gap 1 — Satellite Slow-Link (code + isolated automated verification PASSED):**
+    - Fixed the `256 B` vs `408 B` minimum encrypted frame mismatch in `NostrEventCodec.kt` (`NostrLinkProfile.SATELLITE_SLOW_LINK_MAX_FRAME_BYTES = 408`, exact minimum encrypted v1 frame size: 32 B header + 320 B bucket + 56 B AEAD/ephemeral key) while continuing to reject `480 B` multi-fragment frames and keeping `allowBridging = false` and `allowLargeTransfers = false`.
+    - Verified in `Phase2To7TransportsIntegrationTest` with BLE completely disabled (`DisabledBleBridge`) over a local MockWebServer relay: short encrypted message + signed `INTERNET_NOSTR` delivery receipt travel end-to-end over Slow-Link, `sendBridged` stays paused (`SendResult.Unavailable`), and switching back to Standard mode restores `480 B` multi-fragment delivery.
+  - **Gap 2 — Sneakernet `.omb` (code + isolated automated verification PASSED):**
+    - Added `QueueStore.listPendingEntries(nowWallMs, limit)` across `:core` (`StorageContracts`, `InMemoryStores`) and `:app-android` (`OmniMeshDatabase`, `RoomStores`), plus `OmbBundleBridge` wired into `CoreMessagingService` and `AndroidOmniMeshService`.
+    - Exports real queued encrypted frames into signed `.omb` bundles, verifies bundle signatures on import (rejecting tampered bundles), deduplicates via `SeenCache` / `MessageStore`, and delivers imported messages directly into chat (`TransportKind.SNEAKERNET`). Verified in `Phase2To7TransportsIntegrationTest` with BLE off & Internet OFF (reimport produces 0 duplicates).
+  - **Gap 3 — Animated QR (code + isolated automated verification PASSED):**
+    - Added live Compose LT fountain QR emitter (`AnimatedQrDisplayDialog.kt`, ~4 fps cycling with Pause/Resume/Next) and extended Camera2 + ZXing `QrScannerActivity` with `MODE_FOUNTAIN_STREAM` continuous fountain decoding via `AnimatedQrTransferController.coreFountainDecoderBridge`.
+    - Verified in `Phase2To7TransportsIntegrationTest` with BLE off: real encrypted `.omb` bundle survives ~33% dropped frames and delivers directly into chat (`TransportKind.QR_OPTICAL`).
+  - **Gap 4 — Android NFC Contact Reading (code + isolated automated verification PASSED):**
+    - Added `AndroidNfcContactReader.kt` (foreground `NfcAdapter.enableReaderMode` + `ACTION_NDEF_DISCOVERED` intent parser), added `omnimesh://c` NDEF intent filter and permissions to `AndroidManifest.xml`, and wired `MainActivity` + `OmniMeshApp` to auto-import tapped contact cards while preserving static QR fallback.
+    - Verified in `Phase2To7TransportsIntegrationTest`: NDEF message matches `NfcContactPayloadCodec`, parses via `AndroidNfcContactReader.parseNdefFromIntent`, and imports directly into Room contacts.
+  - **Gap 5 — Wi-Fi Direct / Aware + Resumable TCP Transfer (code + loopback TCP verification PASSED):**
+    - Added real Android `WifiP2pManager` peer discovery & group connection controller (`AndroidWifiDirectBridge.kt`) and real TCP resumable file transfer (`WifiResumableServer` / `WifiResumableClient` in `WifiResumableSocketTransfer.kt`) wired to `ResumableChunkSplitter`, `ResumableChunkReceiver`, and `WifiUpgradeCoordinator`, integrated into `TransportsHardwareCards.kt`.
+    - Verified in `WifiResumableSocketTransferTest`: real loopback TCP (`127.0.0.1`) transfers 96 KB (6 × 16 KB chunks), aborts after 2 chunks, resumes transferring ONLY the remaining 4 chunks, and passes full SHA-256 bit-for-bit verification.
+  - **Gap 6 — Ultrasonic Audio Modem (code + noisy PCM16 verification PASSED):**
+    - Replaced placeholder with real 44.1 kHz BFSK (`17.2 kHz` / `18.4 kHz`) Goertzel matched-filter modem (`UltrasonicFskModem.kt` + `AndroidUltrasonicAudioModem` using `AudioTrack` / `AudioRecord`) with sync preamble, Hann windowing, CRC-16, and RMS noise-floor measurement; wired into `TransportsHardwareCards.kt`.
+    - Verified in `UltrasonicFskModemTest`: modulates & demodulates a 49-byte `TinyAudioFrame` across noisy/attenuated PCM16 with zero false positives on pure noise.
+  - **Gap 7 — LoRa / Meshtastic Hardware Bridge & `BLE -> LoRa -> BLE` Route (code + 4-node isolated integration verification PASSED):**
+    - Replaced mock bridge with real Meshtastic protobuf (`ToRadio`/`FromRadio`/`MeshPacket`/`Data`, `portnum = 256 PRIVATE_APP`) + USB-OTG `0x94 0xC3` serial framing (`MeshtasticProtobufCodec.kt`), real Android BLE GATT (`ToRadio`/`FromRadio`/`FromNum`) + `UsbManager` bridge (`AndroidMeshtasticHardwareBridge.kt`), and full `LoraMeshTransport : Transport` (`LoraMeshTransport.kt`) sub-segmenting `<= 480 B` frames into `<= 200 B` LoRa packets; wired into `TransportsHardwareCards.kt`.
+    - Verified in `LoraProtobufAndTransportTest` (408 B frame -> 3 × `<= 200 B` LoRa packets -> reassembled) and `BleLoraMixedRouteIntegrationTest` (4 isolated `AndroidOmniMeshService` nodes with Internet OFF and segmented BLE islands `{A,B}` / `{C,D}`: encrypted message and signed `DeliveryState.Delivered` receipt cross `A --BLE--> B --LoRa (<= 200 B Meshtastic protobuf)--> C --BLE--> D`).
+  - **Gap 8 — Amateur Radio Audio AFSK-1200 / KISS TNC Modem (code + noisy PCM16 verification PASSED):**
+    - Replaced placeholder with real Bell 202 AFSK-1200 (1,200 / 2,200 Hz Goertzel) + KISS TNC (`0xC0`/`0xDB`) modem (`AcousticAfskRadioModem.kt` + `AndroidAcousticRadioModem` using `AudioTrack` / `AudioRecord`), wired into `TransportsHardwareCards.kt` while preserving the amber `"PUBLIC, not encrypted"` warning, encrypted-frame rejection, and licensed transmit authorization.
+    - Verified in `AcousticAfskRadioModemTest`: noisy PCM16 AFSK decode + Ed25519 signature verification via `RadioPublicAudioAdapter`, plus strict `EncryptedPayloadForbiddenInPublicModeException` rejection of encrypted v1 frames over AFSK audio.
+  - **Phase 8 Key Rotation UI & iOS Wire Header Parity:**
+    - Added Phase 8 **Identity Key Rotation** card in `SettingsScreen.kt` wired to `AndroidOmniMeshService.rotateIdentityAndSignStatement()` and verified dual-signed verification + identity update in `BleLoraMixedRouteIntegrationTest`.
+    - Added Swift v1 32-byte wire header parser (`app-ios/Sources/OmniMeshIOSCore/OmniMeshWireHeader.swift`) and unit test (`OmniMeshIOSCoreTests.swift`) — pending macOS `swift test` execution.
+  - **Full 12-module verification on `integration/complete-all-transports` (2026-11-28, JDK 21, Android SDK 36):**
+    - `ktlintCheck` across all 12 Gradle modules: **PASSED (0 violations)**
+    - `detekt` across all 12 Gradle modules: **PASSED (0 issues)**
+    - All unit, property/fuzz, stress simulation, MockWebServer, loopback TCP, PCM16 DSP, shared conformance, and Robolectric E2E tests across all 12 modules: **100/100 PASSED across 36 test XML suites (0 failures, 0 errors, 0 skipped)**:
+      - `:core:test` **32/32**
+      - `:simulator:test` **9/9**
+      - `:transports:internet-nostr:test` **3/3**
+      - `:transports:ble-mesh:testDebugUnitTest` **11/11**
+      - `:transports:sneakernet:testDebugUnitTest` **2/2**
+      - `:transports:qr-optical:testDebugUnitTest` **1/1**
+      - `:transports:nfc:testDebugUnitTest` **2/2**
+      - `:transports:wifi:testDebugUnitTest` **3/3**
+      - `:transports:audio-ultrasonic:testDebugUnitTest` **3/3**
+      - `:transports:lora-bridge:testDebugUnitTest` **3/3**
+      - `:transports:radio-audio:testDebugUnitTest` **2/2**
+      - `:app-android:testDebugUnitTest` **29/29** (includes `Phase2To7TransportsIntegrationTest` 4/4, `BleLoraMixedRouteIntegrationTest` 2/2, `RealAppIntegrationTest` 4/4, `AndroidPersistenceAndWipeTest` 5/5)
+    - `:app-android:assembleDebug`: **PASSED** (`app-android-debug.apk`, 30,286,859 bytes)
+    - `:app-android:assembleRelease` (R8 minification + resource shrinking + `lintVitalRelease`): **PASSED** (`app-android-release-unsigned.apk`, 18,087,923 bytes)
+    - `python docs/vectors/verify_vectors.py`: **PASSED** (`ALL CHECKS PASSED`)
 
 ## In Progress / Pending Verification (Hardware, External & Dual-Approval Gates)
 
-- **`B0.1` (Person B — BLOCKED on physical Android phones):** `adb devices -l` reported `0` attached phones. Test matrix ([ble-feasibility-spike.md](../docs/ble-feasibility-spike.md)) and built-in BLE spike probe (`com.omnimesh.app.spike`) are ready; physical 2–3 phone measurements across tiers (API 26–30, API 31–33, API 34+) are required to confirm `CANONICAL_FRAG_PAYLOAD_BYTES` (`448` B vs `200` B).
-- **`AB0.1` & `AB0.2` (Joint — Phase 0 Gate Pending):**
-  1. Person B runs physical `B0.1` BLE spike on 2–3 phones and records findings.
-  2. Person A addresses the remaining pre-freeze/cross-review alignment items ([phase-0-b-review-notes.md](../docs/phase-0-b-review-notes.md) §1.3 & [phase-1-b-security-cross-review.md](../docs/phase-1-b-security-cross-review.md) Findings 1–3).
-  3. Both contributors record dual approval of all five contracts and confirm remote GitHub Actions CI passes on the merged PR.
-- **`B1.2` / `B1.3` / `AB1.2` (Physical 3-phone acceptance — Hardware-blocked):** Real-phone BLE discovery/GATT/screen-off foreground service check, StrongBox/TEE on-device Keystore + SQLCipher smoke test, and 3-phone airplane-mode `A → B → C` relay acceptance run.
-- **Later-phase hardware / platform / audit checks (Pending):**
-  - macOS Xcode/SwiftPM `swift test` and iOS CoreBluetooth host run for `app-ios/` (Phase 3).
-  - Real Android camera QR scanning, NFC tap, Wi-Fi Direct/Aware field tests, ultrasonic acoustic tests, Meshtastic LoRa USB/BLE hardware tests, and licensed amateur-radio acoustic/KISS TNC receive-first tests (Phases 2–6).
-  - Independent third-party security audit before public release (Phase 8).
+> **Honesty boundary:** Automated unit, DSP, loopback TCP, MockWebServer, and Robolectric tests above verify the real code paths in software, but **do NOT count as live hardware/field transport acceptance**. Only `emulator-5554` was attached during this run (`0` physical phones, no ESP32 LoRa nodes, no NFC tags, no radio receiver, and Windows host without macOS/Xcode).
+
+- **`B0.1` & `AB1.2` (Physical 3-Phone BLE Relay — Hardware-blocked):** Earlier user testing on `main` (`e2de837`) verified 2-phone offline BLE messaging + receipt; full 3-phone airplane-mode relay (`A → B → C`) and API tier matrix (API 26–30, API 31–33, API 34–36) remain pending physical phones.
+- **`AB0.2` (Dual-Contributor Contract Freeze — Pending):** Requires second contributor's recorded approval on all five contracts + confirmation of `CANONICAL_FRAG_PAYLOAD_BYTES` after physical `B0.1` tier measurements.
+- **Physical Hardware Acceptance for Gaps 1–8 (Pending real hardware):**
+  1. **Gap 1 (Satellite Slow-Link):** Field test over a real throttled/satellite link with BLE off.
+  2. **Gap 2 (Sneakernet `.omb`):** Transfer real `.omb` file between two offline physical Android phones and verify reimport produces 0 duplicates.
+  3. **Gap 3 (Animated QR):** Live screen-to-camera fountain QR transfer between two physical phones with missed frames.
+  4. **Gap 4 (NFC):** Tap a real NDEF tag (`omnimesh://c/v1/...`) on a physical NFC-capable Android phone.
+  5. **Gap 5 (Wi-Fi Direct / Aware):** Real two-phone Wi-Fi Direct peer discovery, mid-transfer disconnect, resume, and SHA-256 check.
+  6. **Gap 6 (Ultrasonic Audio):** Real speaker-to-microphone quiet-room transfer of a `<= 50 B` payload between two different physical phone models.
+  7. **Gap 7 (LoRa / Meshtastic):** Real BLE GATT / USB-OTG link to physical ESP32 Meshtastic radios verifying encrypted message across physical `BLE → LoRa → BLE` and 1 km range.
+  8. **Gap 8 (Amateur Radio Audio):** Real acoustic/radio receive test decoding a transmitted signed-only AFSK-1200 frame while verifying amber public-mode banner, encrypted rejection, and licensed transmit guard.
+- **Platform & External Security Gates (Pending):**
+  - macOS Xcode/SwiftPM `swift test` and physical Android ↔ iOS BLE exchange for `app-ios/` (Phase 3).
+  - Physical device battery drain measurement, TalkBack/WCAG accessibility audit, and on-device StrongBox/TEE Keystore + key-first panic wipe verification.
+  - Independent third-party cryptographic and protocol security audit before public release (Phase 8).
 
 ## Open Items (`⚠ OPEN`)
 

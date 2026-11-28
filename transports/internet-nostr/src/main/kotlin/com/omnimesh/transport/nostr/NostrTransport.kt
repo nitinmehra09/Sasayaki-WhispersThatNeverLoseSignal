@@ -50,6 +50,7 @@ public class NostrTransport(
     private val codec: NostrEventCodec = NostrEventCodec(),
     private val allowCleartextWsForTests: Boolean = false,
     initialProfile: NostrLinkProfile = NostrLinkProfile.STANDARD,
+    private val relayUrlRewriterForTests: (String) -> String = { it },
 ) : NostrTransportControl {
     override val id: TransportId = TransportId.INTERNET_NOSTR
     override val category: TransportCategory = TransportCategory.INTERNET
@@ -274,7 +275,7 @@ public class NostrTransport(
             if (!activeSockets.containsKey(url)) {
                 val gen = socketGeneration.incrementAndGet()
                 activeGenerations[url] = gen
-                val request = Request.Builder().url(url).build()
+                val request = Request.Builder().url(relayUrlRewriterForTests(url)).build()
                 val ws = httpClient.newWebSocket(request, RelayListener(url, gen))
                 activeSockets[url] = ws
             }

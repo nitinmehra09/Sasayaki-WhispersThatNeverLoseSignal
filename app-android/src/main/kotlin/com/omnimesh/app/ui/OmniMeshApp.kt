@@ -50,6 +50,8 @@ import com.omnimesh.core.service.ServiceError
 import com.omnimesh.core.service.ServiceResult
 import com.omnimesh.core.service.WipeState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 private enum class MainTab(
@@ -77,6 +79,7 @@ public fun OmniMeshApp(
     fakeService: FakeMessagingService? = service as? FakeMessagingService,
     missingMeshPermissions: Boolean = false,
     onRequestMeshPermissions: () -> Unit = {},
+    externalAlerts: Flow<String> = emptyFlow(),
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -93,6 +96,9 @@ public fun OmniMeshApp(
     var previousInternetActive by remember { mutableStateOf<Boolean?>(null) }
 
     LaunchedEffect(service) { service.start() }
+    LaunchedEffect(externalAlerts) {
+        externalAlerts.collect { message -> snackbarHostState.showSnackbar(message) }
+    }
     LaunchedEffect(snapshot.internetConsent.isInternetActive) {
         val prev = previousInternetActive
         if (prev != null && prev != snapshot.internetConsent.isInternetActive) {

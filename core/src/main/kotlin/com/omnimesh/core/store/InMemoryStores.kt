@@ -357,6 +357,23 @@ public class InMemoryQueueStore(
                 .take(limit)
         }
 
+    override suspend fun listPendingEntries(
+        nowWallMs: Long,
+        limit: Int,
+    ): List<QueueEntry> =
+        mutex.withLock {
+            entries.values
+                .filter { e ->
+                    e.expiresAtMs + ProtocolConstants.CLOCK_SKEW_GRACE_MS >= nowWallMs &&
+                        (
+                            e.retryState.status == StoredDeliveryStatus.QUEUED ||
+                                e.retryState.status == StoredDeliveryStatus.SENT ||
+                                e.retryState.status == StoredDeliveryStatus.SENT_UNCONFIRMED
+                        )
+                }.sortedBy { it.createdAtMs }
+                .take(limit)
+        }
+
     override suspend fun getFragments(msgId: Bytes): List<StoredWireFragment> =
         mutex.withLock { fragments[msgId].orEmpty() }
 

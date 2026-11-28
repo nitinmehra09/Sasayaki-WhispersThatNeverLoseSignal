@@ -87,6 +87,11 @@ public interface QueueStore {
         limit: Int = 64,
     ): List<QueueEntry>
 
+    public suspend fun listPendingEntries(
+        nowWallMs: Long,
+        limit: Int = 64,
+    ): List<QueueEntry> = listDueEntries(nowWallMs, limit)
+
     public suspend fun getFragments(msgId: Bytes): List<StoredWireFragment>
 
     public suspend fun recordRetryScheduled(

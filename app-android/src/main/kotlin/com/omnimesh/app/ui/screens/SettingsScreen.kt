@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,10 +32,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.omnimesh.app.OmniMeshServiceLocator
 import com.omnimesh.app.service.MeshForegroundService
 import com.omnimesh.app.service.OmniMeshPermissions
 import com.omnimesh.core.service.InternetConsentState
 import com.omnimesh.core.service.InternetMode
+import kotlinx.coroutines.launch
 
 @Composable
 public fun SettingsScreen(
@@ -44,9 +47,11 @@ public fun SettingsScreen(
     onOpenBleSpike: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var missingPermissions by remember { mutableStateOf(OmniMeshPermissions.missingMeshPermissions(context)) }
     var newRelayDraft by rememberSaveable { mutableStateOf("") }
     var autoOffOneHour by rememberSaveable { mutableStateOf(false) }
+    var rotationStatus by rememberSaveable { mutableStateOf("Retired keys kept for grace-period decryption") }
 
     val permissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -116,36 +121,33 @@ public fun SettingsScreen(
 
         item {
             HorizontalDivider()
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Android Mesh Service & BLE Diagnostics", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "API ${Build.VERSION.SDK_INT} • Missing permissions: ${missingPermissions.size}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (missingPermissions.isNotEmpty()) {
-                            Button(
-                                onClick = {
-                                    val req = OmniMeshPermissions.requiredMeshPermissions(Build.VERSION.SDK_INT)
-                                    permissionLauncher.launch(req.toTypedArray())
-                                },
-                            ) {
-                                Text("Grant Permissions")
+            MeshServiceDiagnosticsCard(
+                missingPermissionsCount = missingPermissions.size,
+                onGrantPermissions = {
+                    val req = OmniMeshPermissions.requiredMeshPermissions(Build.VERSION.SDK_INT)
+                    permissionLauncher.launch(req.toTypedArray())
+                },
+                onStartService = { MeshForegroundService.start(context) },
+                onStopService = { MeshForegroundService.stop(context) },
+                onOpenBleSpike = onOpenBleSpike,
+            )
+        }
+
+        item {
+            IdentityKeyRotationCard(
+                rotationStatus = rotationStatus,
+                onRotate = {
+                    scope.launch {
+                        val stmt = OmniMeshServiceLocator.androidServiceOrNull?.rotateIdentityAndSignStatement()
+                        rotationStatus =
+                            if (stmt != null) {
+                                "Rotated key ID -> ${stmt.newKeyId.toHexLower()} (dual-signed transition)"
+                            } else {
+                                "Key rotation unavailable in preview mode"
                             }
-                        }
-                        OutlinedButton(onClick = { MeshForegroundService.start(context) }) {
-                            Text("Start Service")
-                        }
-                        OutlinedButton(onClick = { MeshForegroundService.stop(context) }) {
-                            Text("Stop")
-                        }
                     }
-                    OutlinedButton(onClick = onOpenBleSpike, modifier = Modifier.fillMaxWidth()) {
-                        Text("Open BLE Feasibility Spike (B0.1)")
-                    }
-                }
-            }
+                },
+            )
         }
 
         item {
@@ -207,6 +209,49 @@ private fun InternetModeOptionRow(
         Column(modifier = Modifier.padding(start = 6.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun MeshServiceDiagnosticsCard(
+    missingPermissionsCount: Int,
+    onGrantPermissions: () -> Unit,
+    onStartService: () -> Unit,
+    onStopService: () -> Unit,
+    onOpenBleSpike: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Android Mesh Service & BLE Diagnostics", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "API ${Build.VERSION.SDK_INT} • Missing permissions: $missingPermissionsCount",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (missingPermissionsCount > 0) {
+                    Button(onClick = onGrantPermissions) { Text("Grant Permissions") }
+                }
+                OutlinedButton(onClick = onStartService) { Text("Start Service") }
+                OutlinedButton(onClick = onStopService) { Text("Stop") }
+            }
+            OutlinedButton(onClick = onOpenBleSpike, modifier = Modifier.fillMaxWidth()) {
+                Text("Open BLE Feasibility Spike (B0.1)")
+            }
+        }
+    }
+}
+
+@Composable
+private fun IdentityKeyRotationCard(
+    rotationStatus: String,
+    onRotate: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Phase 8 — Identity Key Rotation", style = MaterialTheme.typography.titleMedium)
+            Text(rotationStatus, style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onRotate) { Text("Rotate Identity Keys") }
         }
     }
 }
