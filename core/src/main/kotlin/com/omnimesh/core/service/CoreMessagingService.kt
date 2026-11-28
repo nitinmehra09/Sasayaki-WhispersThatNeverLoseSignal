@@ -356,11 +356,15 @@ public class CoreMessagingService(
 
     override suspend fun clearConversation(contactId: ContactId): ServiceResult<Unit> {
         val pk = parseContactId(contactId) ?: return ServiceResult.Failure(ServiceError.ContactNotFound(contactId))
+        contactStore.getByEd25519Pk(pk)?.let { contact ->
+            queueStore.deleteOwnEntriesForRecipient(contact.x25519Pk)
+        }
         messageStore.clearConversation(pk)
         return ServiceResult.Success(Unit)
     }
 
     override suspend fun clearAllChatHistory(): ServiceResult<Unit> {
+        queueStore.deleteAllOwnEntries()
         messageStore.clearAllMessages()
         return ServiceResult.Success(Unit)
     }

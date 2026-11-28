@@ -107,6 +107,10 @@ public interface QueueStore {
 
     public suspend fun completeAndRemove(msgId: Bytes)
 
+    public suspend fun deleteOwnEntriesForRecipient(recipientX25519Pk: Bytes) {}
+
+    public suspend fun deleteAllOwnEntries() {}
+
     public suspend fun recoverAfterRestart(nowWallMs: Long): List<Bytes>
 
     public fun observePendingOwnCount(): Flow<Int>

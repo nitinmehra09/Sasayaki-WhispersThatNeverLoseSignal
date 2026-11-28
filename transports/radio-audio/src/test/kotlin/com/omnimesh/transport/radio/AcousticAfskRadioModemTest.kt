@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.MessageDigest
@@ -159,5 +160,41 @@ class AcousticAfskRadioModemTest {
             val rxCheck = adapter.decodeAndVerifyInbound(crypto, illicitDemod)
             assertTrue(rxCheck.exceptionOrNull() is EncryptedPayloadForbiddenInPublicModeException)
             Unit
+        }
+
+    @Test
+    fun `AFSK modem survives inverted polarity and 0_15pct clock drift and rejects corrupted KISS CRC`(): Unit =
+        runBlocking {
+            val crypto = RadioTestCryptoStub()
+            val keyStore = InMemoryKeyStore(crypto)
+            val modem = AcousticAfskRadioModem()
+            val signedBytes =
+                AmateurRadioPublicCodec.createAndSign(
+                    crypto = crypto,
+                    keyStore = keyStore,
+                    callsign = "VU2DRF",
+                    plaintext = "DRIFT TEST OVER REAL SPEAKER MIC PATH",
+                    createdAtMs = 1_795_694_400_000L,
+                )
+
+            // Corrupted KISS frame CRC MUST return null
+            val kiss = modem.encodeKissFrame(signedBytes)
+            val badKiss = kiss.copyOf().also { it[it.size - 2] = (it[it.size - 2].toInt() xor 0xFF).toByte() }
+            assertNull(modem.decodeKissFrame(badKiss))
+
+            // Inverted polarity + 0.15% clock drift + leading silence
+            val pcm = modem.modulateToPcm16(signedBytes)
+            val driftRatio = 0.9985
+            val resampledLen = (pcm.size / driftRatio).toInt()
+            val lead = 900
+            val capture = ShortArray(lead + resampledLen + 600)
+            for (i in capture.indices) {
+                val srcIdx = ((i - lead) * driftRatio).toInt()
+                val sig = if (i >= lead && srcIdx in pcm.indices) -pcm[srcIdx] * 0.4 else 0.0
+                capture[i] = sig.toInt().coerceIn(-32_767, 32_767).toShort()
+            }
+            val decoded = modem.demodulateFromPcm16(capture)
+            assertNotNull("Expected AFSK modem to survive inverted polarity + 0.15% drift", decoded)
+            assertArrayEquals(signedBytes, decoded)
         }
 }

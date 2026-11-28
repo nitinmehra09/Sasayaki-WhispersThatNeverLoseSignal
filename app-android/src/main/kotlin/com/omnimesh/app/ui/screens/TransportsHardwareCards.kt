@@ -120,9 +120,17 @@ internal fun Phase3WifiDirectSection() {
                                         TransportId.WIFI,
                                     )
                                 }
-                            val port = srv.start(scope)
-                            activeServer.value = srv
-                            transferStatus = "Listening on TCP :$port for resumable bundles"
+                            transferStatus =
+                                runCatching { srv.start(scope) }.fold(
+                                    onSuccess = { port ->
+                                        activeServer.value = srv
+                                        "Listening on TCP :$port for resumable bundles"
+                                    },
+                                    onFailure = { err ->
+                                        srv.stop()
+                                        "Could not start receiver: ${err.message ?: "port busy"}"
+                                    },
+                                )
                         }
                     },
                 ) { Text("Start Receiver") }

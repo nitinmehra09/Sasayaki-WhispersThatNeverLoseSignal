@@ -420,6 +420,31 @@ public class InMemoryQueueStore(
         }
     }
 
+    override suspend fun deleteOwnEntriesForRecipient(recipientX25519Pk: Bytes) {
+        mutex.withLock {
+            val keys =
+                entries.entries
+                    .filter { !it.value.isRelayedThirdParty && it.value.recipientX25519Pk == recipientX25519Pk }
+                    .map { it.key }
+            keys.forEach { key ->
+                entries.remove(key)
+                fragments.remove(key)
+            }
+            updatePendingCountLocked()
+        }
+    }
+
+    override suspend fun deleteAllOwnEntries() {
+        mutex.withLock {
+            val keys = entries.entries.filter { !it.value.isRelayedThirdParty }.map { it.key }
+            keys.forEach { key ->
+                entries.remove(key)
+                fragments.remove(key)
+            }
+            updatePendingCountLocked()
+        }
+    }
+
     override suspend fun recoverAfterRestart(nowWallMs: Long): List<Bytes> =
         mutex.withLock {
             val expiredIds = mutableListOf<Bytes>()

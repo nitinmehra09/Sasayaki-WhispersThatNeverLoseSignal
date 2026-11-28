@@ -471,12 +471,22 @@ public class AndroidBleRadioBridge(
                     activeListener?.onRadioStateChanged(true, hasRequiredBlePermissions())
                     refreshDiscoveryIfIdle()
                 } else if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
-                    isAdvertising = false
-                    isScanning = false
-                    activeListener?.onRadioStateChanged(false, hasRequiredBlePermissions())
+                    clearLinksOnRadioOff()
                 }
             }
         }
+
+    private fun clearLinksOnRadioOff() {
+        isAdvertising = false
+        isScanning = false
+        mainHandler.removeCallbacksAndMessages(null)
+        val tokens = (clientLinks.keys + subscribedCentrals.keys).toSet()
+        tokens.forEach(::evictStaleLink)
+        runCatching { gattServer?.close() }
+        gattServer = null
+        serverRxCharacteristic = null
+        activeListener?.onRadioStateChanged(false, hasRequiredBlePermissions())
+    }
 
     private val advertiseCallback =
         object : AdvertiseCallback() {
@@ -511,8 +521,10 @@ public class AndroidBleRadioBridge(
             ) {
                 val device = result.device
                 val token = device?.address
-                val readyForLink = device != null && token != null && hasRequiredBlePermissions()
-                if (readyForLink && !clientLinks.containsKey(token)) {
+                val alreadyLinked =
+                    token != null && (clientLinks.containsKey(token) || subscribedCentrals.containsKey(token))
+                val canConnect = device != null && token != null && !alreadyLinked
+                if (canConnect && hasRequiredBlePermissions()) {
                     connectingSinceMs[token] = System.currentTimeMillis()
                     discoveryStarted.remove(token)
                     val gatt =

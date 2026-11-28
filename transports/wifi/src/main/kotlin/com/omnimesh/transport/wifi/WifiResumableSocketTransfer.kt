@@ -57,7 +57,11 @@ public class WifiResumableServer(
         port: Int = DEFAULT_TRANSFER_PORT,
     ): Int {
         if (serverSocket != null) return boundPort
-        val socket = ServerSocket(port)
+        val socket =
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(port))
+            }
         serverSocket = socket
         acceptJob =
             scope.launch(Dispatchers.IO) {

@@ -41,8 +41,9 @@ public class OmbBundleBridge(
         val seenDigests = LinkedHashSet<Bytes>()
         val result = mutableListOf<Bytes>()
         for (entry in entries) {
-            if (entry.expiresAtMs <= nowWall) continue
+            if (entry.expiresAtMs <= nowWall || result.size >= maxEntries) continue
             for (frag in queueStore.getFragments(entry.msgId)) {
+                if (result.size >= maxEntries) break
                 val raw = frag.frameBytes.toByteArray()
                 val digest = WireFrameCodec.computeDedupeContentDigest(crypto, raw)
                 if (seenDigests.add(digest)) {

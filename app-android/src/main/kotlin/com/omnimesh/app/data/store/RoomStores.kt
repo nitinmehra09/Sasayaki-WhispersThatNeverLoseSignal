@@ -309,6 +309,26 @@ public class RoomQueueStore(
         }
     }
 
+    override suspend fun deleteOwnEntriesForRecipient(recipientX25519Pk: Bytes) {
+        db.withTransaction {
+            val keys = queueDao.findOwnKeysForRecipient(recipientX25519Pk.toHexLower())
+            for (keyHex in keys) {
+                queueDao.deleteFragments(keyHex)
+                queueDao.deleteEntry(keyHex)
+            }
+        }
+    }
+
+    override suspend fun deleteAllOwnEntries() {
+        db.withTransaction {
+            val keys = queueDao.findAllOwnKeys()
+            for (keyHex in keys) {
+                queueDao.deleteFragments(keyHex)
+                queueDao.deleteEntry(keyHex)
+            }
+        }
+    }
+
     override suspend fun recoverAfterRestart(nowWallMs: Long): List<Bytes> =
         db.withTransaction {
             val expired = queueDao.findExpiredEntries(nowWallMs)

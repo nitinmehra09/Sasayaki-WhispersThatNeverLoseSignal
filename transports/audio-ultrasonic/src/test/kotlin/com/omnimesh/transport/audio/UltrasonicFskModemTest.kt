@@ -9,6 +9,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.random.Random
 
 class UltrasonicFskModemTest {
@@ -51,5 +53,31 @@ class UltrasonicFskModemTest {
         val rng = Random(99)
         val noiseOnly = ShortArray(44_100) { rng.nextInt(-4_000, 4_001).toShort() }
         assertNull(modem.demodulateFromPcm16(noiseOnly))
+    }
+
+    @Test
+    fun `UltrasonicFskModem survives inverted polarity, clock drift, and loud low-frequency room hum`() {
+        val modem = UltrasonicFskModem()
+        val payload = "FP:B271B-60F00-233E8-OK".toByteArray(Charsets.UTF_8)
+        val raw = modem.modulateToPcm16(payload)
+        // Simulate 0.15% sample-rate drift, inverted mic polarity, 25% attenuation, and loud 220 Hz room hum
+        val driftRatio = 1.0015
+        val resampledLen = (raw.size / driftRatio).toInt()
+        val lead = 1_500
+        val capture = ShortArray(lead + resampledLen + 900)
+        for (i in capture.indices) {
+            val hum = 6_000.0 * sin(2.0 * PI * 220.0 * i / modem.sampleRateHz)
+            val srcPos = (i - lead) * driftRatio
+            val sig =
+                if (i >= lead && srcPos.toInt() in raw.indices) {
+                    -raw[srcPos.toInt()] * 0.25
+                } else {
+                    0.0
+                }
+            capture[i] = (sig + hum).toInt().coerceIn(-32_767, 32_767).toShort()
+        }
+        val decoded = modem.demodulateFromPcm16(capture)
+        assertNotNull("Expected demodulator to recover frame under drift + hum + polarity flip", decoded)
+        assertArrayEquals(payload, decoded)
     }
 }

@@ -97,16 +97,24 @@ public class LtFountainEncoder(
     public fun generateFrame(frameIndex: Int): FountainFrame {
         require(frameIndex >= 0) { "frameIndex must be non-negative" }
         val indices: IntArray =
-            if (frameIndex < blockCount) {
-                intArrayOf(frameIndex)
-            } else {
-                val rng = Random(frameIndex.toLong() * 0x9E3779B97F4A7C15UL.toLong() xor transferId.hashCode().toLong())
-                val degree = chooseDegree(blockCount, rng)
-                val chosen = LinkedHashSet<Int>(degree)
-                while (chosen.size < degree) {
-                    chosen.add(rng.nextInt(blockCount))
+            when {
+                frameIndex < blockCount -> intArrayOf(frameIndex)
+                blockCount >= 2 && frameIndex < blockCount * 2 -> {
+                    val a = frameIndex - blockCount
+                    val b = (a + 1) % blockCount
+                    intArrayOf(minOf(a, b), maxOf(a, b))
                 }
-                chosen.sorted().toIntArray()
+                else -> {
+                    val seed =
+                        frameIndex.toLong() * 0x9E3779B97F4A7C15UL.toLong() xor transferId.hashCode().toLong()
+                    val rng = Random(seed)
+                    val degree = chooseDegree(blockCount, rng)
+                    val chosen = LinkedHashSet<Int>(degree)
+                    while (chosen.size < degree) {
+                        chosen.add(rng.nextInt(blockCount))
+                    }
+                    chosen.sorted().toIntArray()
+                }
             }
 
         val xorPayload = ByteArray(blockSize)

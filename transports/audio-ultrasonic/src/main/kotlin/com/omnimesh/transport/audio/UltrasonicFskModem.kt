@@ -15,6 +15,7 @@ import com.omnimesh.core.compact.TinyAudioFrameCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -130,26 +131,90 @@ public class UltrasonicFskModem(
         samples: DoubleArray,
         startOffset: Int,
     ): ByteArray? {
-        val lenOffset = startOffset + PREAMBLE.size * 8 * samplesPerBit
+        val refinedStart = refineTimingOffset(samples, startOffset)
+        val lenOffset = refinedStart + PREAMBLE.size * 8 * samplesPerBit
         val payloadLen = decodeByteAt(samples, lenOffset)
         val totalBytes = PREAMBLE.size + 1 + payloadLen + 2
         val validRange =
             payloadLen in 1..UltrasonicAudioAdapter.MAX_TINY_PAYLOAD_BYTES &&
-                startOffset + totalBytes * 8 * samplesPerBit <= samples.size
+                refinedStart + totalBytes * 8 * samplesPerBit + TIMING_SEARCH_RADIUS <= samples.size
         return if (!validRange) {
             null
         } else {
-            val payload = ByteArray(payloadLen)
-            for (i in 0 until payloadLen) {
-                val byteStart = lenOffset + (1 + i) * 8 * samplesPerBit
-                payload[i] = decodeByteAt(samples, byteStart).toByte()
-            }
-            val crcHi = decodeByteAt(samples, lenOffset + (1 + payloadLen) * 8 * samplesPerBit)
-            val crcLo = decodeByteAt(samples, lenOffset + (2 + payloadLen) * 8 * samplesPerBit)
-            val receivedCrc = (crcHi shl 8) or crcLo
-            val computedCrc = TinyAudioFrameCodec.crc16Ccitt(byteArrayOf(payloadLen.toByte()) + payload)
-            payload.takeIf { receivedCrc == computedCrc }
+            decodeTrackedPayload(samples, lenOffset + 8 * samplesPerBit, payloadLen)
         }
+    }
+
+    private fun decodeTrackedPayload(
+        samples: DoubleArray,
+        firstPayloadOffset: Int,
+        payloadLen: Int,
+    ): ByteArray? {
+        var cursor = firstPayloadOffset
+        val payload = ByteArray(payloadLen)
+        for (i in 0 until payloadLen) {
+            cursor = nudgeByteCursor(samples, cursor)
+            payload[i] = decodeByteAt(samples, cursor).toByte()
+            cursor += 8 * samplesPerBit
+        }
+        val crcHi = decodeByteAt(samples, cursor)
+        val crcLo = decodeByteAt(samples, cursor + 8 * samplesPerBit)
+        val receivedCrc = (crcHi shl 8) or crcLo
+        val computedCrc = TinyAudioFrameCodec.crc16Ccitt(byteArrayOf(payloadLen.toByte()) + payload)
+        return payload.takeIf { receivedCrc == computedCrc }
+    }
+
+    private fun refineTimingOffset(
+        samples: DoubleArray,
+        roughOffset: Int,
+    ): Int {
+        var best = roughOffset
+        var bestScore = -1.0
+        val lo = (roughOffset - TIMING_SEARCH_RADIUS).coerceAtLeast(0)
+        val hi = (roughOffset + TIMING_SEARCH_RADIUS).coerceAtMost(samples.size - 16 * samplesPerBit)
+        for (cand in lo..hi step 4) {
+            if (matchesPreambleAt(samples, cand)) {
+                val score = byteConfidence(samples, cand) + byteConfidence(samples, cand + 8 * samplesPerBit)
+                if (score > bestScore) {
+                    bestScore = score
+                    best = cand
+                }
+            }
+        }
+        return best
+    }
+
+    private fun nudgeByteCursor(
+        samples: DoubleArray,
+        cursor: Int,
+    ): Int {
+        var best = cursor
+        var bestScore = byteConfidence(samples, cursor)
+        for (delta in listOf(-3, 3)) {
+            val cand = cursor + delta
+            if (cand >= 0 && cand + 8 * samplesPerBit <= samples.size) {
+                val score = byteConfidence(samples, cand)
+                if (score > bestScore * 1.08) {
+                    bestScore = score
+                    best = cand
+                }
+            }
+        }
+        return best
+    }
+
+    private fun byteConfidence(
+        samples: DoubleArray,
+        offset: Int,
+    ): Double {
+        var total = 0.0
+        for (bitIdx in 0 until 8) {
+            val bitStart = offset + bitIdx * samplesPerBit
+            val e0 = goertzelPower(samples, bitStart, samplesPerBit, freqZeroHz)
+            val e1 = goertzelPower(samples, bitStart, samplesPerBit, freqOneHz)
+            total += abs(e1 - e0) / (e1 + e0 + 1.0)
+        }
+        return total
     }
 
     private fun decodeByteAt(
@@ -203,6 +268,7 @@ public class UltrasonicFskModem(
         public const val DEFAULT_FREQ_ONE_HZ: Double = 16_000.0
         public const val DEFAULT_SAMPLES_PER_BIT: Int = 264 // 6 ms/bit (~167 bps)
         private const val LEAD_IN_MS: Int = 180
+        private const val TIMING_SEARCH_RADIUS: Int = 20
         private const val AMPLITUDE: Double = 26_000.0
         private val PREAMBLE = byteArrayOf(0xAA.toByte(), 0x55)
     }

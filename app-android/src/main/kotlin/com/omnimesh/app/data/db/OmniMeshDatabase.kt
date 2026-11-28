@@ -150,6 +150,15 @@ public interface QueueDao {
     @Query("DELETE FROM queue_fragments WHERE entry_key_hex = :entryKeyHex")
     public suspend fun deleteFragments(entryKeyHex: String)
 
+    @Query(
+        "SELECT entry_key_hex FROM outbound_queue " +
+            "WHERE is_relayed_third_party = 0 AND recipient_x25519_hex = :recipientX25519Hex",
+    )
+    public suspend fun findOwnKeysForRecipient(recipientX25519Hex: String): List<String>
+
+    @Query("SELECT entry_key_hex FROM outbound_queue WHERE is_relayed_third_party = 0")
+    public suspend fun findAllOwnKeys(): List<String>
+
     @Query("SELECT * FROM outbound_queue WHERE expires_at_ms < :nowWallMs")
     public suspend fun findExpiredEntries(nowWallMs: Long): List<QueueEntryEntity>
 
