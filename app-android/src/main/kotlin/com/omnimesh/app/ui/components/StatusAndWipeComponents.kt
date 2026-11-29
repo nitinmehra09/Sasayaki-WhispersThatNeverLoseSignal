@@ -3,16 +3,22 @@ package com.omnimesh.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,8 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.omnimesh.core.service.InternetConsentState
 import com.omnimesh.core.service.MeshStatus
@@ -36,13 +44,14 @@ import com.omnimesh.core.service.TransportKind
 import kotlinx.coroutines.delay
 
 /**
- * Top bar featuring triple-tap panic-wipe gesture on the OmniMesh logo/title (`ui-context.md`).
+ * Clean top bar featuring triple-tap panic-wipe gesture on the OmniMesh logo/title (`ui-context.md`).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 public fun OmniMeshTopBar(
     isInternetMode: Boolean,
     title: String = "OmniMesh",
+    subtitle: String? = null,
     navigationAction: (@Composable () -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
     onTripleTapLogo: () -> Unit,
@@ -53,46 +62,57 @@ public fun OmniMeshTopBar(
     val containerColor = if (isInternetMode) Color(0xFFB91C1C) else MaterialTheme.colorScheme.surface
     val contentColor = if (isInternetMode) Color.White else MaterialTheme.colorScheme.onSurface
 
-    TopAppBar(
-        title = {
-            Text(
-                text = title,
-                fontWeight = FontWeight.Bold,
-                modifier =
-                    Modifier.clickable {
-                        val now = System.currentTimeMillis()
-                        if (now - lastTapMs <= 1_500L) {
-                            tapCount += 1
-                        } else {
-                            tapCount = 1
-                        }
-                        lastTapMs = now
-                        if (tapCount >= 3) {
-                            tapCount = 0
-                            onTripleTapLogo()
-                        }
-                    },
-            )
-        },
-        navigationIcon = {
-            navigationAction?.invoke()
-        },
-        actions = {
-            trailingAction?.invoke()
-        },
-        colors =
-            TopAppBarDefaults.topAppBarColors(
-                containerColor = containerColor,
-                titleContentColor = contentColor,
-                navigationIconContentColor = contentColor,
-                actionIconContentColor = contentColor,
-            ),
-    )
+    Column {
+        TopAppBar(
+            title = {
+                Column(
+                    modifier =
+                        Modifier.clickable {
+                            val now = System.currentTimeMillis()
+                            tapCount = if (now - lastTapMs <= 1_500L) tapCount + 1 else 1
+                            lastTapMs = now
+                            if (tapCount >= 3) {
+                                tapCount = 0
+                                onTripleTapLogo()
+                            }
+                        },
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            navigationIcon = { navigationAction?.invoke() },
+            actions = { trailingAction?.invoke() },
+            colors =
+                TopAppBarDefaults.topAppBarColors(
+                    containerColor = containerColor,
+                    titleContentColor = contentColor,
+                    navigationIconContentColor = contentColor,
+                    actionIconContentColor = contentColor,
+                ),
+        )
+        if (!isInternetMode) {
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    }
 }
 
 /**
- * Always-visible transport & Internet Mode banner (`ui-context.md` & §7.3b).
- * Communicates state via text, badge label, and color together (never color alone).
+ * Always-visible live connectivity & Internet Mode banner (`ui-context.md` & Section 7.3b).
+ * Communicates state via dot indicator, label, and color together (never color alone).
  */
 @Composable
 public fun TransportStatusBanner(
@@ -104,70 +124,125 @@ public fun TransportStatusBanner(
     onDisableInternet: () -> Unit,
 ) {
     val isInternet = consent.isInternetActive
-    val bannerBg = if (isInternet) Color(0xFF991B1B) else MaterialTheme.colorScheme.primaryContainer
-    val bannerFg = if (isInternet) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
-
+    val localWifiPeers =
+        meshStatus.transports.firstOrNull { it.transport == TransportKind.WIFI }?.activePeerCount ?: 0
+    val nearbyTotal = meshStatus.blePeerCount + localWifiPeers
     val bleDetail = meshStatus.transports.firstOrNull { it.transport == TransportKind.BLE }?.detail
+
+    val bannerBg = if (isInternet) Color(0xFF991B1B) else MaterialTheme.colorScheme.surface
+    val bannerFg = if (isInternet) Color.White else MaterialTheme.colorScheme.onSurface
+    val dotColor =
+        when {
+            isInternet -> Color(0xFFFCA5A5)
+            nearbyTotal > 0 -> Color(0xFF10B981)
+            bleDetail == "RADIO_DISABLED" || missingMeshPermissions -> Color(0xFFF59E0B)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        }
+    val bannerText = buildBannerLabel(consent, meshStatus, nearbyTotal, missingMeshPermissions, bleDetail)
+
+    Surface(color = bannerBg, contentColor = bannerFg, modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                    Text(
+                        text = bannerText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isInternet) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BannerActionPill(
+                    isInternet = isInternet,
+                    missingMeshPermissions = missingMeshPermissions,
+                    onDisableInternet = onDisableInternet,
+                    onRequestMeshPermissions = onRequestMeshPermissions,
+                    onQuickToggleInternet = onQuickToggleInternet,
+                )
+            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = if (isInternet) Color(0xFF7F1D1D) else MaterialTheme.colorScheme.outlineVariant,
+            )
+        }
+    }
+}
+
+private fun buildBannerLabel(
+    consent: InternetConsentState,
+    meshStatus: MeshStatus,
+    nearbyTotal: Int,
+    missingMeshPermissions: Boolean,
+    bleDetail: String?,
+): String {
     val relaySuffix =
         if (consent.configuredRelays.isEmpty()) {
-            " • no relays (open Settings)"
+            " • no relays"
         } else {
             " • ${meshStatus.connectedRelayCount}/${consent.configuredRelays.size} relays"
         }
-    val bannerText =
-        when {
-            consent.isBridging ->
-                "[NET] INTERNET MODE ON • BRIDGING$relaySuffix"
-            isInternet ->
-                "[NET] INTERNET MODE ON$relaySuffix"
-            missingMeshPermissions ->
-                "[BLE] Bluetooth permission needed to find nearby phones"
-            bleDetail == "RADIO_DISABLED" ->
-                "[BLE] Bluetooth is OFF — turn on Bluetooth to connect nearby phones"
-            else -> {
-                val queuedSuffix =
-                    if (meshStatus.queuedOutboundCount > 0) {
-                        " • ${meshStatus.queuedOutboundCount} queued"
-                    } else {
-                        ""
-                    }
-                "[BLE] Bluetooth mesh: ${meshStatus.blePeerCount} peers$queuedSuffix"
-            }
-        }
+    val queuedSuffix = if (meshStatus.queuedOutboundCount > 0) " • ${meshStatus.queuedOutboundCount} queued" else ""
+    return when {
+        consent.isBridging -> "INTERNET MODE ON • BRIDGING$relaySuffix"
+        consent.isInternetActive -> "INTERNET MODE ON$relaySuffix"
+        missingMeshPermissions -> "Allow Bluetooth to auto-connect nearby"
+        nearbyTotal > 0 -> "Auto-send ready • $nearbyTotal nearby$queuedSuffix"
+        bleDetail == "RADIO_DISABLED" -> "Bluetooth off • Wi-Fi LAN auto-search$queuedSuffix"
+        else -> "Offline • Searching nearby$queuedSuffix"
+    }
+}
 
-    Surface(color = bannerBg, contentColor = bannerFg, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = bannerText,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (isInternet) FontWeight.Bold else FontWeight.Medium,
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-            )
-            if (isInternet) {
-                Button(
-                    onClick = onDisableInternet,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color(0xFF991B1B),
-                        ),
-                ) {
-                    Text("Turn off")
-                }
-            } else if (missingMeshPermissions) {
-                Button(onClick = onRequestMeshPermissions) {
-                    Text("Allow BLE")
-                }
-            } else {
-                OutlinedButton(onClick = onQuickToggleInternet) {
-                    Text("Internet: OFF")
-                }
+@Composable
+private fun BannerActionPill(
+    isInternet: Boolean,
+    missingMeshPermissions: Boolean,
+    onDisableInternet: () -> Unit,
+    onRequestMeshPermissions: () -> Unit,
+    onQuickToggleInternet: () -> Unit,
+) {
+    val pillPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    when {
+        isInternet ->
+            Button(
+                onClick = onDisableInternet,
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = pillPadding,
+                modifier = Modifier.heightIn(min = 34.dp),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF991B1B),
+                    ),
+            ) { Text("Turn off", style = MaterialTheme.typography.labelMedium) }
+        missingMeshPermissions ->
+            Button(
+                onClick = onRequestMeshPermissions,
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = pillPadding,
+                modifier = Modifier.heightIn(min = 34.dp),
+            ) { Text("Allow", style = MaterialTheme.typography.labelMedium) }
+        else ->
+            Surface(
+                onClick = onQuickToggleInternet,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Text(
+                    text = "Go Online",
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                )
             }
-        }
     }
 }
 
@@ -223,19 +298,17 @@ public fun InternetFirstUseDisclosureDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "What you gain: your messages can travel across cities or countries through Nostr relays.",
+                    text = "Messages will also route through Nostr relays so you can reach contacts far away.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
                     text =
-                        "What you expose: relays and network observers can see your IP address, timing, " +
-                            "and which relay you contact. Message content remains end-to-end encrypted.",
+                        "Trade-off: relays can see your IP address and timing. Message content stays " +
+                            "end-to-end encrypted.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    text =
-                        "While Internet Mode is on, the entire app turns red. You can turn it off in one tap " +
-                            "at any time.",
+                    text = "While Internet Mode is on, the app turns red. Tap Turn off anytime to go offline.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -245,13 +318,11 @@ public fun InternetFirstUseDisclosureDialog(
                 onClick = onAccept,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C), contentColor = Color.White),
             ) {
-                Text("Turn On Internet Mode")
+                Text("Turn On Internet")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Stay Offline")
-            }
+            TextButton(onClick = onDismiss) { Text("Stay Offline") }
         },
     )
 }
@@ -267,15 +338,13 @@ public fun BridgeOptInDisclosureDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text =
-                        "Bridge mode carries other people's encrypted messages onto and off the internet " +
-                            "to extend the offline mesh.",
+                    text = "Bridge mode carries other people's encrypted messages onto and off the internet.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
                     text =
-                        "Trade-offs: exposes your IP address to relays and uses your mobile data and battery " +
-                            "(rate-capped and paused below 20% battery when unplugged).",
+                        "Exposes your IP to relays and uses data/battery (rate-capped and paused below 20% " +
+                            "battery when unplugged).",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -285,13 +354,11 @@ public fun BridgeOptInDisclosureDialog(
                 onClick = onAccept,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C), contentColor = Color.White),
             ) {
-                Text("Enable Bridge Mode")
+                Text("Enable Bridge")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
@@ -306,15 +373,16 @@ public fun WipedStateScreen(onStartFresh: () -> Unit) {
                 .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Device Wiped", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Device Wiped", style = MaterialTheme.typography.headlineMedium)
         Text(
             text =
                 "Hardware wrapping keys, identity keys, contacts, and message history have been destroyed. " +
                     "Internet Mode is OFF.",
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Button(onClick = onStartFresh, modifier = Modifier.fillMaxWidth()) {
-            Text("Start Fresh with New Identity")
+            Text("Start Fresh")
         }
     }
 }

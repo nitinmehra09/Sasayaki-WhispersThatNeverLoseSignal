@@ -8,23 +8,36 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +48,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -69,7 +84,8 @@ public fun ContactsScreen(
     var verifyingContact by remember { mutableStateOf<ContactRecord?>(null) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (localIdentity != null) {
@@ -83,13 +99,17 @@ public fun ContactsScreen(
         if (messageRequests.isNotEmpty() || isFakeService) {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Message Requests (${messageRequests.size})", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "REQUESTS (${messageRequests.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     if (isFakeService) {
-                        TextButton(onClick = onSimulateRequest) { Text("+ Simulate Request") }
+                        TextButton(onClick = onSimulateRequest) { Text("+ Simulate") }
                     }
                 }
             }
@@ -102,8 +122,12 @@ public fun ContactsScreen(
             }
         }
         item {
-            HorizontalDivider()
-            Text("Contacts (${contacts.size})", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "CONTACTS (${contacts.size})",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
         items(contacts, key = { it.id.value }) { contact ->
             ContactRowCard(
@@ -140,50 +164,76 @@ private fun OwnIdentityCard(
     var nameDraft by rememberSaveable(identity.displayName) { mutableStateOf(identity.displayName) }
     val qrBitmap =
         remember(identity.contactCardPayload) {
-            StaticQrGenerator.generateBitmap(identity.contactCardPayload, sizePx = 360)
+            StaticQrGenerator.generateBitmap(identity.contactCardPayload, sizePx = 420)
         }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                "My Static QR Contact Card",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
+            Text("Your Contact Card", style = MaterialTheme.typography.titleMedium)
             if (qrBitmap != null) {
-                Image(
-                    bitmap = qrBitmap.asImageBitmap(),
-                    contentDescription = "Static QR contact card",
-                    modifier = Modifier.size(180.dp),
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White)
+                            .padding(12.dp),
+                ) {
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "Static QR contact card",
+                        modifier = Modifier.size(180.dp),
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Text(
+                    text = identity.fingerprint,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
-            Text(
-                text = identity.fingerprint,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 OutlinedTextField(
                     value = nameDraft,
                     onValueChange = { nameDraft = it },
                     modifier = Modifier.weight(1f),
-                    label = { Text("Display Name") },
+                    label = { Text("Your Name") },
+                    shape = RoundedCornerShape(12.dp),
                     singleLine = true,
                 )
-                Button(onClick = { onUpdateDisplayName(nameDraft) }) { Text("Save") }
+                Button(
+                    onClick = { onUpdateDisplayName(nameDraft) },
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("Save") }
             }
             OutlinedButton(
                 onClick = {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     clipboard?.setPrimaryClip(ClipData.newPlainText("OmniMesh Contact", identity.contactCardPayload))
                 },
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Copy Contact Card URI")
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Copy Contact Link")
             }
         }
     }
@@ -193,6 +243,7 @@ private fun OwnIdentityCard(
 private fun ImportContactCardBox(onImportContactCard: (String) -> Unit) {
     val context = LocalContext.current
     var uriInput by rememberSaveable { mutableStateOf("") }
+    var showManualPaste by rememberSaveable { mutableStateOf(false) }
     val qrScannerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val scanned = result.data?.getStringExtra(QrScannerActivity.EXTRA_SCANNED_QR)
@@ -200,50 +251,57 @@ private fun ImportContactCardBox(onImportContactCard: (String) -> Unit) {
                 onImportContactCard(scanned)
             }
         }
-    val launchScanner = {
-        qrScannerLauncher.launch(Intent(context, QrScannerActivity::class.java))
-    }
+    val launchScanner = { qrScannerLauncher.launch(Intent(context, QrScannerActivity::class.java)) }
     val cameraPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                launchScanner()
-            }
+            if (granted) launchScanner()
         }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Add Contact (Scan QR or Paste URI)", style = MaterialTheme.typography.titleSmall)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = {
                     val hasCamera =
                         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                             PackageManager.PERMISSION_GRANTED
-                    if (hasCamera) {
-                        launchScanner()
-                    } else {
-                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                    }
+                    if (hasCamera) launchScanner() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                 },
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text("Scan Contact QR Code")
             }
-            OutlinedTextField(
-                value = uriInput,
-                onValueChange = { uriInput = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("omnimesh://c/v1/...") },
-                singleLine = true,
-            )
-            OutlinedButton(
-                onClick = {
-                    onImportContactCard(uriInput)
-                    uriInput = ""
-                },
-                enabled = uriInput.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
+            TextButton(
+                onClick = { showManualPaste = !showManualPaste },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
-                Text("Import Pasted URI")
+                Text(if (showManualPaste) "Hide manual paste" else "Or paste a contact link")
+            }
+            if (showManualPaste) {
+                OutlinedTextField(
+                    value = uriInput,
+                    onValueChange = { uriInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("omnimesh://c/v1/...") },
+                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true,
+                )
+                OutlinedButton(
+                    onClick = {
+                        onImportContactCard(uriInput)
+                        uriInput = ""
+                    },
+                    enabled = uriInput.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Add Contact") }
             }
         }
     }
@@ -255,13 +313,28 @@ private fun RequestRowCard(
     onAccept: () -> Unit,
     onBlock: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(request.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(request.fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ContactAvatar(displayName = request.displayName, size = 38.dp)
+                Column {
+                    Text(request.displayName, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        request.fingerprint,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onAccept) { Text("Accept") }
-                OutlinedButton(onClick = onBlock) { Text("Block") }
+                Button(onClick = onAccept, shape = RoundedCornerShape(10.dp)) { Text("Accept") }
+                OutlinedButton(onClick = onBlock, shape = RoundedCornerShape(10.dp)) { Text("Block") }
             }
         }
     }
@@ -278,31 +351,50 @@ private fun ContactRowCard(
     onSimulateKeyChange: () -> Unit,
 ) {
     val isBlocked = contact.relation == ContactRelation.BLOCKED
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    text = if (isBlocked) "${contact.displayName} (Blocked)" else contact.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ContactAvatar(displayName = contact.displayName, size = 42.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isBlocked) "${contact.displayName} (Blocked)" else contact.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = contact.fingerprint.take(17) + "...",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 VerificationBadge(contact.verificationStatus)
             }
-            Text(contact.fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!isBlocked) {
-                    Button(onClick = onOpenChat) { Text("Chat") }
+                    Button(onClick = onOpenChat, shape = RoundedCornerShape(10.dp)) { Text("Message") }
                 }
                 if (!isBlocked && contact.verificationStatus != VerificationStatus.VERIFIED) {
-                    OutlinedButton(onClick = onVerifyClick) { Text("Verify") }
+                    OutlinedButton(onClick = onVerifyClick, shape = RoundedCornerShape(10.dp)) {
+                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Verify")
+                    }
                 }
-                if (isBlocked) {
-                    OutlinedButton(onClick = onUnblock) { Text("Unblock") }
-                } else {
-                    OutlinedButton(onClick = onBlock) { Text("Block") }
-                }
+                OutlinedButton(
+                    onClick = if (isBlocked) onUnblock else onBlock,
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text(if (isBlocked) "Unblock" else "Block") }
                 if (isFakeService && !isBlocked) {
-                    TextButton(onClick = onSimulateKeyChange) { Text("Sim Key Change") }
+                    TextButton(onClick = onSimulateKeyChange) { Text("Key Change") }
                 }
             }
         }
@@ -321,7 +413,7 @@ private fun FingerprintVerificationDialog(
         title = { Text("Verify ${contact.displayName}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Compare this 120-bit fingerprint out-of-band (in person or voice call):")
+                Text("Compare this 120-bit fingerprint in person or over a trusted call:")
                 Text(
                     text = contact.fingerprint,
                     fontFamily = FontFamily.Monospace,
@@ -335,11 +427,7 @@ private fun FingerprintVerificationDialog(
                 )
             }
         },
-        confirmButton = {
-            Button(onClick = { onConfirm(entered) }) { Text("Mark Verified") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
+        confirmButton = { Button(onClick = { onConfirm(entered) }) { Text("Mark Verified") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

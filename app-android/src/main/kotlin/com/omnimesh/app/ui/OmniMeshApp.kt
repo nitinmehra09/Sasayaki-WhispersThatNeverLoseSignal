@@ -4,7 +4,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.PeopleOutline
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -21,8 +32,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.omnimesh.app.fake.FakeMessagingService
 import com.omnimesh.app.spike.BleSpikeScreen
@@ -49,6 +62,7 @@ import com.omnimesh.core.service.MeshStatus
 import com.omnimesh.core.service.MessagingService
 import com.omnimesh.core.service.ServiceError
 import com.omnimesh.core.service.ServiceResult
+import com.omnimesh.core.service.VerificationStatus
 import com.omnimesh.core.service.WipeState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -57,11 +71,12 @@ import kotlinx.coroutines.launch
 
 private enum class MainTab(
     val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
 ) {
-    CHATS("Chats"),
-    CONTACTS("Contacts"),
-    TRANSPORTS("Pipes"),
-    SETTINGS("Settings"),
+    CHATS("Chats", Icons.Rounded.ChatBubble, Icons.Rounded.ChatBubbleOutline),
+    CONTACTS("Contacts", Icons.Rounded.People, Icons.Rounded.PeopleOutline),
+    SETTINGS("Settings", Icons.Rounded.Tune, Icons.Rounded.Tune),
 }
 
 private data class OmniMeshUiSnapshot(
@@ -89,6 +104,7 @@ public fun OmniMeshApp(
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.CHATS) }
     var activeChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showOfflineTools by rememberSaveable { mutableStateOf(false) }
     var showBleSpike by rememberSaveable { mutableStateOf(false) }
     var showWipeCountdown by rememberSaveable { mutableStateOf(false) }
     var showOnboarding by rememberSaveable { mutableStateOf(false) }
@@ -134,11 +150,13 @@ public fun OmniMeshApp(
                     snapshot = snapshot,
                     selectedTab = selectedTab,
                     activeChatId = activeChatId,
+                    showOfflineTools = showOfflineTools,
                     missingMeshPermissions = missingMeshPermissions,
                     snackbarHostState = snackbarHostState,
                     scope = scope,
                     onSelectTab = { selectedTab = it },
                     onOpenChat = { activeChatId = it },
+                    onSetOfflineTools = { showOfflineTools = it },
                     onRequestMeshPermissions = onRequestMeshPermissions,
                     onRequestModeChange = { mode, duration -> requestModeChange(mode, duration, false, false) },
                     onTriggerWipe = { showWipeCountdown = true },
@@ -157,6 +175,7 @@ public fun OmniMeshApp(
             onConfirmWipe = {
                 showWipeCountdown = false
                 activeChatId = null
+                showOfflineTools = false
                 scope.launch { service.requestPanicWipe() }
             },
             onAcceptFirstUse = { mode, duration ->
@@ -203,11 +222,13 @@ private fun OmniMeshMainScaffold(
     snapshot: OmniMeshUiSnapshot,
     selectedTab: MainTab,
     activeChatId: String?,
+    showOfflineTools: Boolean,
     missingMeshPermissions: Boolean,
     snackbarHostState: SnackbarHostState,
     scope: CoroutineScope,
     onSelectTab: (MainTab) -> Unit,
     onOpenChat: (String?) -> Unit,
+    onSetOfflineTools: (Boolean) -> Unit,
     onRequestMeshPermissions: () -> Unit,
     onRequestModeChange: (InternetMode, Long?) -> Unit,
     onTriggerWipe: () -> Unit,
@@ -216,27 +237,21 @@ private fun OmniMeshMainScaffold(
 ) {
     val openContact = activeChatId?.let { id -> snapshot.contacts.firstOrNull { it.id.value == id } }
     var showClearChatDialog by remember { mutableStateOf(false) }
+    val inSubScreen = openContact != null || showOfflineTools
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Column {
-                OmniMeshTopBar(
+                ScaffoldTopBar(
                     isInternetMode = snapshot.internetConsent.isInternetActive,
-                    title = openContact?.displayName ?: "OmniMesh",
-                    navigationAction =
-                        openContact?.let {
-                            {
-                                TextButton(
-                                    onClick = { onOpenChat(null) },
-                                ) { Text("Back") }
-                            }
-                        },
-                    trailingAction =
-                        openContact?.let {
-                            {
-                                TextButton(onClick = { showClearChatDialog = true }) { Text("Clear Chat") }
-                            }
-                        },
+                    openContact = openContact,
+                    showOfflineTools = showOfflineTools,
+                    onBack = {
+                        if (openContact != null) onOpenChat(null) else onSetOfflineTools(false)
+                    },
+                    onRequestClearChat = { showClearChatDialog = true },
                     onTripleTapLogo = onTriggerWipe,
                 )
                 TransportStatusBanner(
@@ -250,13 +265,22 @@ private fun OmniMeshMainScaffold(
             }
         },
         bottomBar = {
-            if (openContact == null) {
-                NavigationBar {
+            if (!inSubScreen) {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                ) {
                     MainTab.entries.forEach { tab ->
+                        val isSelected = selectedTab == tab
                         NavigationBarItem(
-                            selected = selectedTab == tab,
+                            selected = isSelected,
                             onClick = { onSelectTab(tab) },
-                            icon = { Text(tab.label.take(1)) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                )
+                            },
                             label = { Text(tab.label) },
                         )
                     }
@@ -265,29 +289,35 @@ private fun OmniMeshMainScaffold(
         },
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            if (openContact != null) {
-                ActiveChatRoute(
-                    service = service,
-                    fakeService = fakeService,
-                    contact = openContact,
-                    blePeerCount = snapshot.meshStatus.blePeerCount,
-                    snackbarHostState = snackbarHostState,
-                    scope = scope,
-                )
-            } else {
-                TabContentRoute(
-                    service = service,
-                    fakeService = fakeService,
-                    snapshot = snapshot,
-                    selectedTab = selectedTab,
-                    snackbarHostState = snackbarHostState,
-                    scope = scope,
-                    onSelectTab = onSelectTab,
-                    onOpenChat = onOpenChat,
-                    onRequestModeChange = onRequestModeChange,
-                    onOpenBleSpike = onOpenBleSpike,
-                    onOpenOnboarding = onOpenOnboarding,
-                )
+            when {
+                openContact != null ->
+                    ActiveChatRoute(
+                        service = service,
+                        fakeService = fakeService,
+                        contact = openContact,
+                        blePeerCount = snapshot.meshStatus.blePeerCount,
+                        snackbarHostState = snackbarHostState,
+                        scope = scope,
+                    )
+                showOfflineTools ->
+                    TransportsHubScreen(
+                        consent = snapshot.internetConsent,
+                        onOpenOnboarding = onOpenOnboarding,
+                    )
+                else ->
+                    TabContentRoute(
+                        service = service,
+                        fakeService = fakeService,
+                        snapshot = snapshot,
+                        selectedTab = selectedTab,
+                        snackbarHostState = snackbarHostState,
+                        scope = scope,
+                        onSelectTab = onSelectTab,
+                        onOpenChat = onOpenChat,
+                        onOpenOfflineTools = { onSetOfflineTools(true) },
+                        onRequestModeChange = onRequestModeChange,
+                        onOpenBleSpike = onOpenBleSpike,
+                    )
             }
         }
     }
@@ -304,6 +334,53 @@ private fun OmniMeshMainScaffold(
             },
         )
     }
+}
+
+@Composable
+private fun ScaffoldTopBar(
+    isInternetMode: Boolean,
+    openContact: ContactRecord?,
+    showOfflineTools: Boolean,
+    onBack: () -> Unit,
+    onRequestClearChat: () -> Unit,
+    onTripleTapLogo: () -> Unit,
+) {
+    val title =
+        when {
+            openContact != null -> openContact.displayName
+            showOfflineTools -> "Offline & Radio Tools"
+            else -> "OmniMesh"
+        }
+    val subtitle =
+        when {
+            openContact == null -> null
+            openContact.verificationStatus == VerificationStatus.VERIFIED -> "Verified • Auto-routing"
+            else -> "End-to-end encrypted • Auto-routing"
+        }
+    OmniMeshTopBar(
+        isInternetMode = isInternetMode,
+        title = title,
+        subtitle = subtitle,
+        navigationAction =
+            if (openContact != null || showOfflineTools) {
+                {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            } else {
+                null
+            },
+        trailingAction =
+            openContact?.let {
+                {
+                    IconButton(onClick = onRequestClearChat) {
+                        Icon(Icons.Outlined.DeleteSweep, contentDescription = "Clear chat history")
+                    }
+                }
+            },
+        onTripleTapLogo = onTripleTapLogo,
+    )
 }
 
 @Composable
@@ -357,9 +434,9 @@ private fun TabContentRoute(
     scope: CoroutineScope,
     onSelectTab: (MainTab) -> Unit,
     onOpenChat: (String?) -> Unit,
+    onOpenOfflineTools: () -> Unit,
     onRequestModeChange: (InternetMode, Long?) -> Unit,
     onOpenBleSpike: () -> Unit,
-    onOpenOnboarding: () -> Unit,
 ) {
     when (selectedTab) {
         MainTab.CHATS ->
@@ -415,11 +492,6 @@ private fun TabContentRoute(
                 },
                 onSimulateKeyChange = { id -> scope.launch { fakeService?.simulateContactKeyChange(id) } },
             )
-        MainTab.TRANSPORTS ->
-            TransportsHubScreen(
-                consent = snapshot.internetConsent,
-                onOpenOnboarding = onOpenOnboarding,
-            )
         MainTab.SETTINGS ->
             SettingsScreen(
                 consent = snapshot.internetConsent,
@@ -433,6 +505,7 @@ private fun TabContentRoute(
                         snackbarHostState.showSnackbar("All chat history cleared")
                     }
                 },
+                onOpenOfflineTools = onOpenOfflineTools,
                 onOpenBleSpike = onOpenBleSpike,
             )
     }

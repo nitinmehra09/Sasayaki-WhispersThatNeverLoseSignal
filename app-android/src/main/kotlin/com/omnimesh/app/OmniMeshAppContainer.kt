@@ -40,6 +40,7 @@ import com.omnimesh.transport.ble.BleMeshTransport
 import com.omnimesh.transport.ble.BleRadioBridge
 import com.omnimesh.transport.nostr.NostrLinkProfile
 import com.omnimesh.transport.nostr.NostrTransport
+import com.omnimesh.transport.wifi.LanAutoMeshTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -113,7 +114,11 @@ public class AndroidOmniMeshService(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : MessagingService {
     public constructor(context: Context) : this(
-        dependencies = AndroidRuntimeDependencies(appContext = context.applicationContext),
+        dependencies =
+            AndroidRuntimeDependencies(
+                appContext = context.applicationContext,
+                extraTransportsFactory = { listOf(LanAutoMeshTransport()) },
+            ),
     )
 
     private val lifecycleMutex = Mutex()
