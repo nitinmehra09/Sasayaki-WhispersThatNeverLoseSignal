@@ -13,13 +13,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.MessageDigest
-import java.security.SecureRandom
 import kotlin.random.Random
 
-private class RadioTestCryptoStub : CryptoBackend {
-    private val rng = SecureRandom()
-
-    override fun randomBytes(size: Int): ByteArray = ByteArray(size).also { rng.nextBytes(it) }
+private class RadioTestCryptoStub(
+    private val rng: Random = Random(7),
+) : CryptoBackend {
+    override fun randomBytes(size: Int): ByteArray = rng.nextBytes(size)
 
     override fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
 
@@ -165,36 +164,35 @@ class AcousticAfskRadioModemTest {
     @Test
     fun `AFSK modem survives inverted polarity and 0_15pct clock drift and rejects corrupted KISS CRC`(): Unit =
         runBlocking {
-            val crypto = RadioTestCryptoStub()
-            val keyStore = InMemoryKeyStore(crypto)
             val modem = AcousticAfskRadioModem()
-            val signedBytes =
-                AmateurRadioPublicCodec.createAndSign(
-                    crypto = crypto,
-                    keyStore = keyStore,
-                    callsign = "VU2DRF",
-                    plaintext = "DRIFT TEST OVER REAL SPEAKER MIC PATH",
-                    createdAtMs = 1_795_694_400_000L,
-                )
+            for (seed in 1..4) {
+                val crypto = RadioTestCryptoStub(Random(seed))
+                val signedBytes =
+                    AmateurRadioPublicCodec.createAndSign(
+                        crypto = crypto,
+                        keyStore = InMemoryKeyStore(crypto),
+                        callsign = "VU2DRF",
+                        plaintext = "DRIFT TEST OVER REAL SPEAKER MIC PATH",
+                        createdAtMs = 1_795_694_400_000L,
+                    )
 
-            // Corrupted KISS frame CRC MUST return null
-            val kiss = modem.encodeKissFrame(signedBytes)
-            val badKiss = kiss.copyOf().also { it[it.size - 2] = (it[it.size - 2].toInt() xor 0xFF).toByte() }
-            assertNull(modem.decodeKissFrame(badKiss))
+                val kiss = modem.encodeKissFrame(signedBytes)
+                val badKiss = kiss.copyOf().also { it[it.size - 2] = (it[it.size - 2].toInt() xor 0xFF).toByte() }
+                assertNull(modem.decodeKissFrame(badKiss))
 
-            // Inverted polarity + 0.15% clock drift + leading silence
-            val pcm = modem.modulateToPcm16(signedBytes)
-            val driftRatio = 0.9985
-            val resampledLen = (pcm.size / driftRatio).toInt()
-            val lead = 900
-            val capture = ShortArray(lead + resampledLen + 600)
-            for (i in capture.indices) {
-                val srcIdx = ((i - lead) * driftRatio).toInt()
-                val sig = if (i >= lead && srcIdx in pcm.indices) -pcm[srcIdx] * 0.4 else 0.0
-                capture[i] = sig.toInt().coerceIn(-32_767, 32_767).toShort()
+                val pcm = modem.modulateToPcm16(signedBytes)
+                for (driftRatio in listOf(0.9985, 1.0015)) {
+                    val lead = 900
+                    val capture =
+                        ShortArray(lead + (pcm.size / driftRatio).toInt() + 600) { i ->
+                            val source = ((i - lead) * driftRatio).toInt()
+                            val sample = if (i >= lead && source in pcm.indices) -pcm[source] * 0.4 else 0.0
+                            sample.toInt().toShort()
+                        }
+                    val decoded = modem.demodulateFromPcm16(capture)
+                    assertNotNull("Expected AFSK decode for seed $seed and drift ratio $driftRatio", decoded)
+                    assertArrayEquals(signedBytes, decoded)
+                }
             }
-            val decoded = modem.demodulateFromPcm16(capture)
-            assertNotNull("Expected AFSK modem to survive inverted polarity + 0.15% drift", decoded)
-            assertArrayEquals(signedBytes, decoded)
         }
 }

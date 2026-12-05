@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -27,7 +28,7 @@ import kotlin.math.sin
  * Tuned for real phone speaker/mic + radio audio cables:
  * - 600 baud (`73` samples/bit) transmits a ~155 B signed beacon in ~2.1 s (comfortably inside 8 s listen window).
  * - Prepends a 180 ms Mark AGC wake-up lead-in tone before sync preamble `0x7E 0x80`.
- * - Tracks per-byte symbol timing offset (±2 samples) to prevent clock-drift bit slip on long frames.
+ * - Checks CRC across bounded receive clock offsets to handle sample-rate drift on long frames.
  * - Strictly enforces [AmateurRadioPublicCodec.rejectEncryptedFrame] before modulating any frame.
  */
 public class AcousticAfskRadioModem(
@@ -177,35 +178,34 @@ public class AcousticAfskRadioModem(
         offset: Int,
     ): ByteArray? {
         val refinedStart = refineTimingOffset(samples, offset)
-        val lenOff = refinedStart + PREAMBLE.size * 8 * samplesPerBit
-        val lenHi = decodeByteAt(samples, lenOff)
-        val lenLo = decodeByteAt(samples, lenOff + 8 * samplesPerBit)
-        val payloadLen = (lenHi shl 8) or lenLo
-        val totalBytes = PREAMBLE.size + 2 + payloadLen + 2
-        val inBounds =
-            payloadLen in 1..RadioPublicAudioAdapter.MAX_PUBLIC_FRAME_BYTES &&
-                refinedStart + totalBytes * 8 * samplesPerBit + TIMING_SEARCH_RADIUS <= samples.size
-        return if (!inBounds) {
-            null
-        } else {
-            decodeTrackedPayload(samples, lenOff + 16 * samplesPerBit, payloadLen)
+        return RECEIVE_CLOCK_OFFSETS_PPM.firstNotNullOfOrNull { clockOffset ->
+            val bitPeriod = samplesPerBit * (1.0 + clockOffset / 1_000_000.0)
+            decodeFrameAt(samples, refinedStart, bitPeriod)
         }
     }
 
-    private fun decodeTrackedPayload(
+    private fun decodeFrameAt(
         samples: ShortArray,
-        firstPayloadOffset: Int,
-        payloadLen: Int,
+        start: Int,
+        bitPeriod: Double,
     ): ByteArray? {
-        var cursor = firstPayloadOffset
-        val payload = ByteArray(payloadLen)
-        for (i in 0 until payloadLen) {
-            cursor = nudgeByteCursor(samples, cursor)
-            payload[i] = decodeByteAt(samples, cursor).toByte()
-            cursor += 8 * samplesPerBit
-        }
-        val crcHi = decodeByteAt(samples, cursor)
-        val crcLo = decodeByteAt(samples, cursor + 8 * samplesPerBit)
+        val bytePeriod = 8 * bitPeriod
+        val lengthOffset = start + PREAMBLE.size * bytePeriod
+        val lenHi = decodeByteAt(samples, lengthOffset, bitPeriod)
+        val lenLo = decodeByteAt(samples, lengthOffset + bytePeriod, bitPeriod)
+        val payloadLen = (lenHi shl 8) or lenLo
+        val payloadOffset = lengthOffset + 2 * bytePeriod
+        val crcOffset = payloadOffset + payloadLen * bytePeriod
+        val inBounds =
+            payloadLen in 1..RadioPublicAudioAdapter.MAX_PUBLIC_FRAME_BYTES &&
+                (crcOffset + 2 * bytePeriod).roundToInt() <= samples.size
+        if (!inBounds) return null
+        val payload =
+            ByteArray(payloadLen) { index ->
+                decodeByteAt(samples, payloadOffset + index * bytePeriod, bitPeriod).toByte()
+            }
+        val crcHi = decodeByteAt(samples, crcOffset, bitPeriod)
+        val crcLo = decodeByteAt(samples, crcOffset + bytePeriod, bitPeriod)
         val rxCrc = (crcHi shl 8) or crcLo
         return payload.takeIf { TinyAudioFrameCodec.crc16Ccitt(it) == rxCrc }
     }
@@ -230,25 +230,6 @@ public class AcousticAfskRadioModem(
         return bestOffset
     }
 
-    private fun nudgeByteCursor(
-        samples: ShortArray,
-        cursor: Int,
-    ): Int {
-        var best = cursor
-        var bestScore = byteConfidence(samples, cursor)
-        for (delta in listOf(-2, 2)) {
-            val cand = cursor + delta
-            if (cand >= 0 && cand + 8 * samplesPerBit <= samples.size) {
-                val score = byteConfidence(samples, cand)
-                if (score > bestScore * 1.08) {
-                    bestScore = score
-                    best = cand
-                }
-            }
-        }
-        return best
-    }
-
     private fun byteConfidence(
         samples: ShortArray,
         offset: Int,
@@ -266,10 +247,16 @@ public class AcousticAfskRadioModem(
     private fun decodeByteAt(
         samples: ShortArray,
         offset: Int,
+    ): Int = decodeByteAt(samples, offset.toDouble(), samplesPerBit.toDouble())
+
+    private fun decodeByteAt(
+        samples: ShortArray,
+        offset: Double,
+        bitPeriod: Double,
     ): Int {
         var acc = 0
         for (bit in 0 until 8) {
-            val start = offset + bit * samplesPerBit
+            val start = (offset + bit * bitPeriod).roundToInt()
             val mark = goertzelPower(samples, start, samplesPerBit, markFreqHz)
             val space = goertzelPower(samples, start, samplesPerBit, spaceFreqHz)
             acc = (acc shl 1) or if (mark > space) 1 else 0
@@ -336,6 +323,7 @@ public class AcousticAfskRadioModem(
         private const val KISS_FESC: Int = 0xDB
         private const val KISS_TFEND: Int = 0xDC
         private const val KISS_TFESC: Int = 0xDD
+        private val RECEIVE_CLOCK_OFFSETS_PPM = listOf(0) + (250..2_000 step 250).flatMap { listOf(-it, it) }
         private val PREAMBLE = byteArrayOf(0x7E, 0x80.toByte())
     }
 }

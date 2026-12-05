@@ -305,6 +305,7 @@ class RealAppIntegrationTest {
         wrappingCipher: KeyWrappingCipher = TestWrappingCipher(),
         onDbClosed: () -> Unit = {},
         displayName: String = "Node",
+        wsRelayUrl: String? = null,
     ): AndroidOmniMeshService {
         val keysDir = File(rootDir, "keys")
         val cacheDir = File(rootDir, "cache").apply { mkdirs() }
@@ -315,7 +316,12 @@ class RealAppIntegrationTest {
                 cryptoFactory = { TestJcaCryptoBackend() },
                 wrappingCipherFactory = { wrappingCipher },
                 bleRadioBridgeFactory = { bleBridge },
-                nostrTransportFactory = { NostrTransport(allowCleartextWsForTests = true) },
+                nostrTransportFactory = {
+                    NostrTransport(
+                        allowCleartextWsForTests = true,
+                        relayUrlRewriterForTests = { url -> wsRelayUrl ?: url },
+                    )
+                },
                 databaseOpener = { ctx, _ ->
                     Room
                         .databaseBuilder(ctx, OmniMeshDatabase::class.java, dbName)
@@ -493,7 +499,15 @@ class RealAppIntegrationTest {
             val fabric = VirtualBleMeshFabric(edges = setOf("A" to "C"), mtu = 517).apply { partitionBlocked = true }
             val rootA = File(ctx.cacheDir, "netA_$runId").apply { mkdirs() }
             val rootC = File(ctx.cacheDir, "netC_$runId").apply { mkdirs() }
-            val nodeA = createNode(ctx, rootA, "net_a_$runId.db", fabric.bridgeFor("A"), displayName = "Alice")
+            val nodeA =
+                createNode(
+                    ctx,
+                    rootA,
+                    "net_a_$runId.db",
+                    fabric.bridgeFor("A"),
+                    displayName = "Alice",
+                    wsRelayUrl = wsUrl,
+                )
             val nodeC = createNode(ctx, rootC, "net_c_$runId.db", fabric.bridgeFor("C"), displayName = "Carol")
             try {
                 nodeA.start()
@@ -513,28 +527,38 @@ class RealAppIntegrationTest {
                     ) as ServiceResult.Failure
                 assertEquals(ServiceError.DisclosureRequired(DisclosureType.BRIDGE_OPT_IN), bridgeErr.error)
 
-                // Configure custom ws:// local relay directly on NostrTransport for MockWebServer test
-                // and verify wss:// validation on updateNostrRelays
+                // Validate the public wss:// API while the test transport directs the connection to MockWebServer.
                 assertTrue(nodeA.updateNostrRelays(listOf("http://insecure.example")) is ServiceResult.Failure)
                 assertTrue(nodeA.updateNostrRelays(listOf("wss://relay.example.org")) is ServiceResult.Success)
 
                 // Verify Satellite slow-link bridge drops NostrTransport maxPayloadBytes to 408B
                 // (fits minimum encrypted v1 chat + receipt frames while blocking 480B multi-fragment frames)
+                val nostr = requireNotNull(nodeA.activeNostrTransportOrNull)
                 nodeA.setSatelliteSlowLink(true)
-                assertEquals(408, nodeA.activeNostrTransportOrNull?.maxPayloadBytes())
+                assertEquals(408, nostr.maxPayloadBytes())
                 nodeA.setSatelliteSlowLink(false)
-                assertEquals(480, nodeA.activeNostrTransportOrNull?.maxPayloadBytes())
+                assertEquals(480, nostr.maxPayloadBytes())
 
-                // Enable OWN_MESSAGES -> Nostr connects -> disable immediately -> sockets close & BLE keeps working
+                // Wait for the app's consent observer and the actual connection before testing opt-out.
                 assertTrue(
                     nodeA.setInternetMode(InternetMode.OWN_MESSAGES, acknowledgedFirstUseDisclosure = true)
                         is ServiceResult.Success,
                 )
-                assertEquals(InternetMode.OWN_MESSAGES, nodeA.internetConsent.value.mode)
+                withTimeout(5_000L) {
+                    nodeA.internetConsent.first { it.mode == InternetMode.OWN_MESSAGES }
+                    nostr.isAvailable.first { it }
+                    while (relay.openSockets.get() == 0) {
+                        delay(20)
+                    }
+                }
                 assertTrue(nodeA.disableInternetImmediately() is ServiceResult.Success)
-                assertEquals(InternetMode.OFF, nodeA.internetConsent.value.mode)
-                assertEquals(0, relay.openSockets.get())
-                assertNotNull(wsUrl)
+                assertFalse(nostr.isAvailable.value)
+                withTimeout(5_000L) {
+                    nodeA.internetConsent.first { it.mode == InternetMode.OFF && !it.isShuttingDown }
+                    while (relay.openSockets.get() != 0) {
+                        delay(20)
+                    }
+                }
 
                 // Reconnect BLE after Internet opt-out -> offline delivery still succeeds
                 fabric.setPartition(false)

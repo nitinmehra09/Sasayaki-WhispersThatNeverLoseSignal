@@ -124,6 +124,12 @@
     - `:app-android:assembleRelease` (R8 minification + resource shrinking + `lintVitalRelease`): **PASSED** (`app-android-release-unsigned.apk`, 18,087,923 bytes)
     - `python docs/vectors/verify_vectors.py`: **PASSED** (`ALL CHECKS PASSED`)
 
+## Main Branch Build Verification (2026-12-05)
+
+- The three older integration and Phase 0 branches were already in `main`'s history. Person A's Phase 1–8 changes were integrated in `254e2e9`. The branch merge records the original commit while retaining the later Room, message state, and relay fixes on `main`.
+- The Internet Mode integration test now waits for the app's consent state and checks that a local WebSocket relay connects and closes. The radio modem checks frame CRC at bounded clock offsets and has repeatable tests for both directions of 0.15% drift.
+- Local verification passed for all 106 Gradle tests, ktlint, Detekt, the debug APK build, the golden vectors, and the website production build. GitHub Actions records the [CI result and downloadable APK for `main`](https://github.com/nitinmehra09/OmniMesh/actions/workflows/ci.yml?query=branch%3Amain).
+
 ## In Progress / Pending Verification (Hardware, External & Dual-Approval Gates)
 
 > **Honesty boundary:** Automated unit, DSP, loopback TCP, MockWebServer, and Robolectric tests above verify the real code paths in software, but **do NOT count as live hardware/field transport acceptance**. Only `emulator-5554` was attached during this run (`0` physical phones, no ESP32 LoRa nodes, no NFC tags, no radio receiver, and Windows host without macOS/Xcode).
@@ -148,13 +154,12 @@
 
 - `⚠ OPEN` (**Phase 0 / B0.1 → AB0.1 — Owner: B, then A & B**): Run the built-in BLE spike probe on 2–3 physical Android phones across tiers (API 26–30, API 31–33, API 34+) and confirm whether `CANONICAL_FRAG_PAYLOAD_BYTES` stays `448` B (`480` B frame) or drops to `200` B (`232` B frame). Regenerate golden vectors if adjusted before `AB0.2`.
 - ~~`⚠ OPEN` (**Phase 0/1 / AB0.1 & AB1.1 — Owner: A**)~~ **RESOLVED on `integration/final-unified-build`**: Preserved Person B's `RoomQueueStore` relay-key fix, added `@Volatile` + generation guard on `NostrTransport`, and persisted `localDisplayName`, `isRead`/`markConversationRead`, and per-conversation `pendingOutboundCount` across Room DB restarts (`AndroidPersistenceAndWipeTest` 5/5).
-- `⚠ OPEN` (**Phase 0 / AB0.2 — Owner: A & B**): Confirm remote GitHub Actions CI ([ci.yml](../.github/workflows/ci.yml)) passes on the unified PR (`integration/final-unified-build` → `main`) and record both contributors' approvals on all five contracts.
+- `⚠ OPEN` (**Phase 0 / AB0.2 — Owner: A & B**): Use the CI result on `main` for build evidence and record both contributors' approvals on all five contracts.
 - `⚠ OPEN` (**Phase 1 / AB1.2 — Owner: B with A**): Execute the 3-phone physical airplane-mode relay acceptance test and record device models, Android versions, and outcomes.
 
 ## Next Up & Handoffs
 
-1. **Person B (manual Git step & hardware run):**
-   - Push `person-b/integration-wiring` (when ready) so Person A can review the combined wiring, `BleMeshTransport`, `RealAppIntegrationTest`, `RoomQueueStore` relay fix, and [phase-1-b-security-cross-review.md](../docs/phase-1-b-security-cross-review.md), and run remote GitHub Actions CI.
+1. **Person B (hardware run):**
    - Connect 2–3 physical Android phones across tiers (API 26–30, API 31–33, API 34+), install `app-android-debug.apk`, run `B0.1` BLE Spike + `AB1.2` 3-phone airplane-mode relay + StrongBox/SQLCipher smoke test, and record hardware evidence.
 2. **Handoff to Person A (`AB0.1` / `AB1.1` review & fixes):**
    - Review [phase-0-b-review-notes.md](../docs/phase-0-b-review-notes.md) and [phase-1-b-security-cross-review.md](../docs/phase-1-b-security-cross-review.md) (including Finding 1 `RoomStores.kt` relay fix, Finding 2 `@Volatile` on `NostrTransport.config`, and Finding 3 persistent `localDisplayName`/`isRead`/`pendingOutboundCount`).
