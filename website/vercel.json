@@ -1,0 +1,21 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "headers": [
+    {
+      "source": "/downloads/OmniMesh-0.2.1-preview.apk",
+      "headers": [
+        { "key": "Content-Type", "value": "application/vnd.android.package-archive" },
+        { "key": "Content-Disposition", "value": "attachment; filename=Sasayaki-0.2.1-preview.apk" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/downloads/OmniMesh-0.2.0-preview.apk",
+      "destination": "/downloads/OmniMesh-0.2.1-preview.apk",
+      "permanent": false
+    }
+  ]
+}

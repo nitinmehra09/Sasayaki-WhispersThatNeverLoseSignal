@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -37,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -70,24 +70,13 @@ import com.omnimesh.core.service.MessageId
 import com.omnimesh.core.service.MessagingServiceContractRules
 import com.omnimesh.core.service.TransportKind
 import com.omnimesh.core.service.VerificationStatus
-import kotlin.math.abs
-
-private val AvatarPalette =
-    listOf(
-        Color(0xFF0B6B64),
-        Color(0xFF1D4ED8),
-        Color(0xFF3F6212),
-        Color(0xFFB45309),
-        Color(0xFF9A3412),
-        Color(0xFF334155),
-    )
 
 @Composable
 public fun ContactAvatar(
     displayName: String,
     size: Dp = 44.dp,
 ) {
-    val bg = AvatarPalette[abs(displayName.hashCode()) % AvatarPalette.size]
+    val colors = MaterialTheme.colorScheme
     val initials =
         displayName
             .trim()
@@ -97,12 +86,12 @@ public fun ContactAvatar(
             .joinToString("") { it.take(1).uppercase() }
             .ifEmpty { "?" }
     Box(
-        modifier = Modifier.size(size).clip(CircleShape).background(bg),
+        modifier = Modifier.size(size).clip(CircleShape).background(colors.primaryContainer),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = initials,
-            color = Color.White,
+            color = colors.onPrimaryContainer,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
         )
@@ -148,7 +137,11 @@ public fun ChatListScreen(
             item { EmptyChatsHero(onOpenContacts = onOpenContacts) }
         }
         items(conversations, key = { it.contact.id.value }) { summary ->
-            ConversationRowCard(summary = summary, onClick = { onOpenConversation(summary.contact.id) })
+            ConversationRowCard(
+                summary = summary,
+                onClick = { onOpenConversation(summary.contact.id) },
+                modifier = Modifier.animateItem(),
+            )
         }
     }
 }
@@ -157,43 +150,39 @@ public fun ChatListScreen(
 private fun EmptyChatsHero(onOpenContacts: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box(
                 modifier =
                     Modifier
                         .size(56.dp)
-                        .clip(CircleShape)
+                        .clip(MaterialTheme.shapes.large)
                         .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                    imageVector = Icons.Outlined.Lock,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(26.dp),
                 )
             }
-            Text("Start a private chat", style = MaterialTheme.typography.titleLarge)
+            Text("Start a private chat", style = MaterialTheme.typography.headlineLarge)
             Text(
-                text =
-                    "Add a contact once by QR code. After that, just type and send — OmniMesh routes " +
-                        "automatically over nearby Bluetooth, Wi-Fi, or Internet.",
+                text = "Add a contact by QR code, then send an encrypted message over an available connection.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(
                 onClick = onOpenContacts,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Add Contact") }
+                shape = MaterialTheme.shapes.medium,
+            ) { Text("Add a contact") }
         }
     }
 }
@@ -202,10 +191,11 @@ private fun EmptyChatsHero(onOpenContacts: () -> Unit) {
 private fun ConversationRowCard(
     summary: ConversationSummary,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -230,7 +220,7 @@ private fun ConversationRowCard(
                         Icon(
                             imageVector = Icons.Rounded.Verified,
                             contentDescription = "Verified",
-                            tint = Color(0xFF0D9488),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -330,7 +320,7 @@ public fun ChatThreadScreen(
                 item { EncryptedEmptyNotice(displayName = contact.displayName) }
             }
             items(messages, key = { it.id.value }) { msg ->
-                MessageBubbleRow(message = msg, onRetry = { onRetryMessage(msg.id) })
+                MessageBubbleRow(message = msg, onRetry = { onRetryMessage(msg.id) }, modifier = Modifier.animateItem())
             }
         }
 
@@ -352,8 +342,8 @@ public fun ChatThreadScreen(
 @Composable
 private fun EncryptedEmptyNotice(displayName: String) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     ) {
@@ -369,9 +359,7 @@ private fun EncryptedEmptyNotice(displayName: String) {
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                text =
-                    "Messages with $displayName are end-to-end encrypted and delivered automatically " +
-                        "over the fastest available link.",
+                text = "Chats with $displayName are encrypted. Messages wait on your phone for an available route.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -388,40 +376,43 @@ private fun ChatComposerBar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = onDraftChange,
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Message...") },
-                shape = RoundedCornerShape(24.dp),
-                isError = overLimit,
-                maxLines = 4,
-                colors =
-                    OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                        focusedContainerColor = MaterialTheme.colorScheme.background,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    ),
-            )
-            FilledIconButton(
-                onClick = onSend,
-                enabled = draft.isNotBlank() && !overLimit,
-                modifier = Modifier.size(50.dp),
-                colors =
-                    IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom,
             ) {
-                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send message")
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = onDraftChange,
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Write a message") },
+                    shape = MaterialTheme.shapes.large,
+                    isError = overLimit,
+                    maxLines = 4,
+                    colors =
+                        OutlinedTextFieldDefaults.colors(
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                )
+                FilledIconButton(
+                    onClick = onSend,
+                    enabled = draft.isNotBlank() && !overLimit,
+                    modifier = Modifier.size(50.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    colors =
+                        IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send message")
+                }
             }
         }
     }
@@ -431,6 +422,7 @@ private fun ChatComposerBar(
 private fun MessageBubbleRow(
     message: ChatMessage,
     onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val isOutbound = message.direction == MessageDirection.OUTBOUND
     val bubbleShape =
@@ -453,7 +445,7 @@ private fun MessageBubbleRow(
             )
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = if (isOutbound) Arrangement.End else Arrangement.Start,
     ) {
         Surface(
@@ -609,7 +601,7 @@ private fun FakeSimulationControls(
 public fun VerificationBadge(status: VerificationStatus) {
     val (label, color) =
         when (status) {
-            VerificationStatus.VERIFIED -> "Verified" to Color(0xFF0D9488)
+            VerificationStatus.VERIFIED -> "Verified" to MaterialTheme.colorScheme.primary
             VerificationStatus.UNVERIFIED -> "Unverified" to MaterialTheme.colorScheme.onSurfaceVariant
             VerificationStatus.KEY_CHANGED -> "Key Changed" to Color(0xFFB91C1C)
         }

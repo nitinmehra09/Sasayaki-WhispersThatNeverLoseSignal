@@ -13,11 +13,13 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PeopleOutline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -35,8 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.omnimesh.app.R
 import com.omnimesh.app.fake.FakeMessagingService
 import com.omnimesh.app.spike.BleSpikeScreen
 import com.omnimesh.app.ui.components.BridgeOptInDisclosureDialog
@@ -266,23 +270,32 @@ private fun OmniMeshMainScaffold(
         },
         bottomBar = {
             if (!inSubScreen) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp,
-                ) {
-                    MainTab.entries.forEach { tab ->
-                        val isSelected = selectedTab == tab
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = { onSelectTab(tab) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.label,
-                                )
-                            },
-                            label = { Text(tab.label) },
-                        )
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp,
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val isSelected = selectedTab == tab
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = { onSelectTab(tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = null,
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                colors =
+                                    NavigationBarItemDefaults.colors(
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                            )
+                        }
                     }
                 }
             }
@@ -349,13 +362,14 @@ private fun ScaffoldTopBar(
         when {
             openContact != null -> openContact.displayName
             showOfflineTools -> "Offline & Radio Tools"
-            else -> "OmniMesh"
+            else -> stringResource(R.string.app_name)
         }
     val subtitle =
         when {
-            openContact == null -> null
-            openContact.verificationStatus == VerificationStatus.VERIFIED -> "Verified • Auto-routing"
-            else -> "End-to-end encrypted • Auto-routing"
+            showOfflineTools -> null
+            openContact == null -> stringResource(R.string.app_tagline)
+            openContact.verificationStatus == VerificationStatus.VERIFIED -> "Verified contact"
+            else -> "End-to-end encrypted"
         }
     OmniMeshTopBar(
         isInternetMode = isInternetMode,

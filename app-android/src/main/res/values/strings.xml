@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OmniMesh</string>
+    <string name="app_name">Sasayaki</string>
+    <string name="app_tagline">Whispers that never lose signal.</string>
+    <string name="app_description">Multi-transport chat over Bluetooth, Wi-Fi, and the internet.</string>
 </resources>

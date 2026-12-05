@@ -80,7 +80,7 @@ public data class AndroidRuntimeDependencies(
     val databaseFileProvider: (Context) -> File = { ctx -> ctx.getDatabasePath(OmniMeshDatabase.DB_NAME) },
     val cacheDirProvider: (Context) -> File = { ctx -> ctx.cacheDir },
     val onDatabaseClosed: () -> Unit = {},
-    val initialDisplayName: String = "OmniMesh User",
+    val initialDisplayName: String = "Sasayaki User",
 )
 
 private class ActiveAndroidSession(
@@ -269,7 +269,7 @@ public class AndroidOmniMeshService(
                 _wipeState.value = WipeState.Idle
                 session.coreService.start()
             } catch (e: Throwable) {
-                ServiceResult.Failure(ServiceError.StorageFailure(e.message ?: "Failed to initialize OmniMesh"))
+                ServiceResult.Failure(ServiceError.StorageFailure(e.message ?: "Failed to initialize Sasayaki"))
             }
         }
 

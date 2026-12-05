@@ -133,10 +133,10 @@ public class MeshForegroundService : Service() {
                 val channel =
                     NotificationChannel(
                         CHANNEL_ID,
-                        "OmniMesh Status",
+                        "Sasayaki Status",
                         NotificationManager.IMPORTANCE_LOW,
                     ).apply {
-                        description = "Shows whether OmniMesh is offline or in Internet Mode."
+                        description = "Shows whether Sasayaki is offline or in Internet Mode."
                         setShowBadge(false)
                     }
                 manager.createNotificationChannel(channel)

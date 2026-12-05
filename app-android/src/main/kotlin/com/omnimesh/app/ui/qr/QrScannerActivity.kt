@@ -111,7 +111,7 @@ public class QrScannerActivity : ComponentActivity() {
                     if (scanMode == MODE_FOUNTAIN_STREAM) {
                         "Point camera at Animated Fountain QR stream (0 frames)"
                     } else {
-                        "Point camera at an OmniMesh Contact QR code"
+                        "Point camera at a Sasayaki Contact QR code"
                     }
                 setTextColor(TEXT_COLOR_WHITE)
                 textSize = TITLE_TEXT_SIZE_SP

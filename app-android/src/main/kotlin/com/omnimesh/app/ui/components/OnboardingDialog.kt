@@ -7,8 +7,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.omnimesh.app.R
 
 /**
  * Phase 8 accessible onboarding dialog explaining OmniMesh's transports and unaudited notice.
@@ -17,9 +19,10 @@ import androidx.compose.ui.unit.dp
 public fun OnboardingDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("How OmniMesh Delivers Messages", fontWeight = FontWeight.Bold) },
+        title = { Text("How Sasayaki delivers messages", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.app_description), style = MaterialTheme.typography.bodyMedium)
                 Text(
                     text =
                         "1. Offline-first by default: messages queue locally and hop over Bluetooth LE " +
@@ -42,7 +45,7 @@ public fun OnboardingDialog(onDismiss: () -> Unit) {
                 Text(
                     text =
                         "Experimental & Unaudited Notice: until an independent third-party security review " +
-                            "completes (Phase 8), do not rely on OmniMesh for high-risk safety scenarios.",
+                            "completes (Phase 8), do not rely on Sasayaki for high-risk safety scenarios.",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                 )

@@ -186,6 +186,8 @@ These entries record accepted decisions. The build plan tracks the work to speci
 
 ## Session Notes
 
+- **2026-12-05 (Person B UI preview):** Shared the soft-blue light and black-and-silver dark palettes across Android and the landing page. Built `0.2.1-pre-gate` with the previous preview's signing certificate. Verified the upgrade, Chats in both modes, Contacts, and Settings on an Android 15 emulator. Browser checks covered both website themes, message replay, the route controls, and the APK download at five viewport sizes. Physical device acceptance continues under `B0.1` and `AB1.2`.
+
 - Use Phase 0 to specify exact interoperable values where the brief gives starting values, including header bytes, crypto construction, Nostr recipient discovery, relay bounds, and golden vectors. Freeze them with both contributors' approval.
 - Record task completion with its verification evidence and next handoff. A recorded decision and a passed build milestone have separate status.
 - **2026-11-27 (Person B session on `person-b/phase-0`, merged to `main` via PR #1 `3b8aa60`):** Completed `B0.2` locally, prepared `B0.1` spike documentation + on-device probe (blocked on physical phones), and prepared Person B's `AB0.1`/`AB0.2` review notes.

@@ -61,7 +61,7 @@ public class BleSpikeForegroundService : Service() {
             val channel =
                 NotificationChannel(
                     CHANNEL_ID,
-                    "OmniMesh BLE Spike",
+                    "Sasayaki BLE Spike",
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
                     description = "Persistent notification for Phase 0 BLE feasibility testing."

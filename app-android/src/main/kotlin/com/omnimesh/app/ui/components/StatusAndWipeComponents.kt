@@ -1,5 +1,6 @@
 package com.omnimesh.app.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,10 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.omnimesh.app.R
 import com.omnimesh.core.service.InternetConsentState
 import com.omnimesh.core.service.MeshStatus
 import com.omnimesh.core.service.TransportKind
@@ -50,7 +55,7 @@ import kotlinx.coroutines.delay
 @Composable
 public fun OmniMeshTopBar(
     isInternetMode: Boolean,
-    title: String = "OmniMesh",
+    title: String = stringResource(R.string.app_name),
     subtitle: String? = null,
     navigationAction: (@Composable () -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
@@ -65,7 +70,7 @@ public fun OmniMeshTopBar(
     Column {
         TopAppBar(
             title = {
-                Column(
+                Row(
                     modifier =
                         Modifier.clickable {
                             val now = System.currentTimeMillis()
@@ -76,21 +81,28 @@ public fun OmniMeshTopBar(
                                 onTripleTapLogo()
                             }
                         },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!subtitle.isNullOrBlank()) {
+                    if (navigationAction == null) {
+                        OmniMeshMark(tint = if (isInternetMode) contentColor else MaterialTheme.colorScheme.primary)
+                    }
+                    Column {
                         Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = contentColor.copy(alpha = 0.72f),
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = contentColor.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             },
@@ -106,6 +118,26 @@ public fun OmniMeshTopBar(
         )
         if (!isInternetMode) {
             HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    }
+}
+
+@Composable
+private fun OmniMeshMark(tint: Color) {
+    Canvas(Modifier.size(28.dp)) {
+        val top = Offset(size.width * 0.5f, size.height * 0.22f)
+        val left = Offset(size.width * 0.2f, size.height * 0.72f)
+        val right = Offset(size.width * 0.8f, size.height * 0.72f)
+        val center = Offset(size.width * 0.5f, size.height * 0.52f)
+        val stroke = 1.5.dp.toPx()
+        drawLine(tint, top, left, stroke, StrokeCap.Round)
+        drawLine(tint, top, right, stroke, StrokeCap.Round)
+        drawLine(tint, left, right, stroke, StrokeCap.Round)
+        drawLine(tint, top, center, stroke, StrokeCap.Round)
+        drawLine(tint, left, center, stroke, StrokeCap.Round)
+        drawLine(tint, right, center, stroke, StrokeCap.Round)
+        for (point in listOf(top, left, right)) {
+            drawCircle(tint, radius = 2.4.dp.toPx(), center = point)
         }
     }
 }
@@ -129,12 +161,12 @@ public fun TransportStatusBanner(
     val nearbyTotal = meshStatus.blePeerCount + localWifiPeers
     val bleDetail = meshStatus.transports.firstOrNull { it.transport == TransportKind.BLE }?.detail
 
-    val bannerBg = if (isInternet) Color(0xFF991B1B) else MaterialTheme.colorScheme.surface
+    val bannerBg = if (isInternet) Color(0xFF991B1B) else MaterialTheme.colorScheme.surfaceContainerLow
     val bannerFg = if (isInternet) Color.White else MaterialTheme.colorScheme.onSurface
     val dotColor =
         when {
             isInternet -> Color(0xFFFCA5A5)
-            nearbyTotal > 0 -> Color(0xFF10B981)
+            nearbyTotal > 0 -> MaterialTheme.colorScheme.primary
             bleDetail == "RADIO_DISABLED" || missingMeshPermissions -> Color(0xFFF59E0B)
             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
         }

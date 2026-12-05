@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" data-type="software" data-motion data-radius="soft" data-buttons="solid">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sasayaki — Whispers that never lose signal.</title>
+    <meta name="description" content="Multi-transport chat over Bluetooth, Wi-Fi, and the internet. Download the Sasayaki Android preview.">
+    <meta name="theme-color" content="#F2F7FB">
+    <meta name="page-type" content="software">
+    <meta name="site-kind" content="software">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Sasayaki — Whispers that never lose signal.">
+    <meta property="og:description" content="Multi-transport chat over Bluetooth, Wi-Fi, and the internet.">
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/assets/motion/motion.css">
+    <script>document.documentElement.classList.add("m-enter");setTimeout(()=>document.documentElement.classList.add("m-enter-done"),700)</script>
+    <script>
+      try {
+        const preferred = localStorage.getItem("omnimesh-theme");
+        document.documentElement.dataset.theme = preferred === "dark" || preferred === "light"
+          ? preferred
+          : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      } catch { }
+    </script>
+    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/assets/motion/motion.js"></script>
+    <script type="module" src="/assets/moments/moments.js"></script>
+  </head>
+  <body>
+    <svg class="icon-library" aria-hidden="true">
+      <symbol id="mesh" viewBox="0 0 32 32"><path d="M6 22 16 7l10 15H6Zm0 0L16 16l10 6M16 7v9"/><circle cx="16" cy="7" r="2.4"/><circle cx="6" cy="22" r="2.4"/><circle cx="26" cy="22" r="2.4"/></symbol>
+      <symbol id="download-icon" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></symbol>
+      <symbol id="bluetooth" viewBox="0 0 24 24"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></symbol>
+      <symbol id="wifi" viewBox="0 0 24 24"><path d="M3 9a14.5 14.5 0 0 1 18 0M6 12.5a9.3 9.3 0 0 1 12 0m-9 3.2a4.7 4.7 0 0 1 6 0"/><circle cx="12" cy="19" r=".65"/></symbol>
+      <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17m-8.5-8.5a13 13 0 0 1 0 17m0-17a13 13 0 0 0 0 17"/></symbol>
+      <symbol id="qr" viewBox="0 0 24 24"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h3v3h3m-6 3v-3m6 3h-3"/></symbol>
+      <symbol id="lock" viewBox="0 0 24 24"><rect x="6" y="10" width="12" height="10" rx="2"/><path d="M9 10V7a3 3 0 0 1 6 0v3m-3 4v2"/></symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+      <symbol id="back" viewBox="0 0 24 24"><path d="m13 6-6 6 6 6M7 12h12"/></symbol>
+      <symbol id="moon" viewBox="0 0 24 24"><path d="M20 15a8.5 8.5 0 0 1-11-11A8.5 8.5 0 1 0 20 15Z"/></symbol>
+      <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></symbol>
+      <symbol id="replay" viewBox="0 0 24 24"><path d="M4 5v5h5M4 10a8 8 0 1 1 1 7"/></symbol>
+      <symbol id="message" viewBox="0 0 24 24"><path d="M6 5h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 3V7a2 2 0 0 1 2-2Z"/><path d="M8 10h8m-8 3h5"/></symbol>
+    </svg>
+    <header class="header nav">
+      <a class="skip-link" href="#main">Skip to content</a>
+      <div class="wrap header__inner">
+        <a class="brand" href="#top" aria-label="Sasayaki home"><svg class="icon brand__icon" aria-hidden="true"><use href="#mesh"/></svg>Sasayaki</a>
+        <nav aria-label="Main navigation">
+          <a href="#how" class="nav-link">How it works</a>
+        </nav>
+        <div class="header__actions">
+          <button class="theme-toggle" type="button" aria-label="Dark mode" aria-pressed="false">
+            <svg class="icon icon-moon" aria-hidden="true"><use href="#moon"/></svg>
+            <svg class="icon icon-sun" aria-hidden="true"><use href="#sun"/></svg>
+          </button>
+          <a class="btn btn--outline nav-download" href="#download">Get the APK</a>
+        </div>
+      </div>
+    </header>
+    <main id="main">
+      <section id="top" class="hero hero--centred section" data-enter aria-labelledby="hero-title">
+        <div class="wrap hero__inner">
+          <div class="hero__copy hero-text">
+            <h1 id="hero-title">Whispers that <em>never lose signal.</em></h1>
+            <p class="hero__lead lead">Multi-transport chat over Bluetooth, Wi-Fi, and the internet. When all three are off, share by animated QR.</p>
+            <div class="hero__actions" id="download">
+              <a class="btn btn--primary btn--xl" href="/downloads/OmniMesh-0.2.1-preview.apk" download="Sasayaki-0.2.1-preview.apk"><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg>Download APK</a>
+              <p class="download-meta">Android 8 or later <span aria-hidden="true">·</span> Preview build</p>
+            </div>
+          </div>
+          <div class="hero__visual stage" data-visual data-delivery-preview>
+            <div class="stage__toolbar">
+              <h2>Example message delivery</h2>
+              <button class="preview-replay" type="button" aria-label="Replay delivery example">
+                <svg class="icon" aria-hidden="true"><use href="#replay"/></svg><span>Replay</span>
+              </button>
+            </div>
+            <div class="stage__journey">
+              <div class="app-frame endpoint">
+                <div class="endpoint__person"><span class="endpoint__avatar" aria-hidden="true">Y</span><div><strong>You</strong><small>Sender</small></div></div>
+                <div class="endpoint__bubble">Meet at the trailhead.</div>
+                <p class="endpoint__state" id="sender-state">Message sent</p>
+              </div>
+              <div class="transfer">
+                <div class="transfer__route"><svg class="icon" aria-hidden="true"><use href="#bluetooth"/></svg>Bluetooth</div>
+                <div class="transfer__track" aria-hidden="true">
+                  <span class="transfer__socket"></span><span class="transfer__socket"></span>
+                  <span class="transfer__packet"><svg class="icon"><use href="#lock"/></svg></span>
+                </div>
+                <div class="transfer__security">Encrypted in transit</div>
+              </div>
+              <div class="app-frame endpoint endpoint--recipient">
+                <div class="endpoint__person"><span class="endpoint__avatar" aria-hidden="true">M</span><div><strong>Maya</strong><small>Recipient</small></div></div>
+                <div class="endpoint__bubble endpoint__bubble--received">Meet at the trailhead.</div>
+                <p class="endpoint__state"><svg class="icon" aria-hidden="true"><use href="#check"/></svg><span id="delivery-state" aria-live="polite">Delivered</span></p>
+              </div>
+            </div>
+            <p class="stage__explanation">Bluetooth carries the message. Encryption keeps its contents private along the way.</p>
+          </div>
+        </div>
+      </section>
+      <section id="how" class="how section ground-surface" aria-labelledby="how-title" data-moment="iris-opens">
+        <div class="wrap how__inner">
+          <div class="how__copy">
+            <h2 id="how-title">One message.<br>More than one route.</h2>
+            <p>Sasayaki saves and encrypts your message before it tries to send it. If a route is unavailable, the message waits for another one.</p>
+            <p>Choose a route to see what both phones need.</p>
+            <a class="btn btn--primary btn--xl" href="/downloads/OmniMesh-0.2.1-preview.apk" download="Sasayaki-0.2.1-preview.apk"><svg class="icon" aria-hidden="true"><use href="#download-icon"/></svg>Download APK</a>
+          </div>
+          <div class="routes" data-routes data-visual>
+            <div class="routes__buttons" aria-label="Message routes" role="group">
+              <button class="route-button" type="button" data-route="bluetooth" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#bluetooth"/></svg>Bluetooth</button>
+              <button class="route-button" type="button" data-route="wifi" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#wifi"/></svg>Local Wi-Fi</button>
+              <button class="route-button" type="button" data-route="internet" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#globe"/></svg>Internet</button>
+              <button class="route-button" type="button" data-route="qr" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#qr"/></svg>All off</button>
+            </div>
+            <div class="routes__result" aria-live="polite">
+              <div class="route-visual" aria-hidden="true">
+                <div class="route-point"><span class="point-person">A</span><span>Sender</span></div>
+                <div class="route-connection">
+                  <svg class="icon route-connection__icon"><use id="route-glyph" href="#bluetooth"/></svg>
+                  <span class="route-connection__line"><i class="route-connection__signal"></i></span>
+                </div>
+                <div class="route-point"><span class="point-person">B</span><span>Recipient</span></div>
+              </div>
+              <h3 id="route-title">Bluetooth mesh</h3>
+              <p id="route-detail">Nearby phones exchange messages over Bluetooth. Another Sasayaki phone can relay the encrypted message when you’re out of direct range.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="footer closing">
+      <div class="wrap footer__inner">
+        <a class="brand" href="#top" aria-label="Sasayaki home"><svg class="icon brand__icon" aria-hidden="true"><use href="#mesh"/></svg>Sasayaki</a>
+        <span>Android preview · 0.2.1-pre-gate</span>
+      </div>
+    </footer>
+  </body>
+</html>

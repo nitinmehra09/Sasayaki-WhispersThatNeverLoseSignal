@@ -77,7 +77,7 @@ public fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            SectionHeader("AUTOMATIC ROUTING & INTERNET")
+            SectionHeader("Connections")
             InternetModeSettingsCard(
                 consent = consent,
                 autoOffOneHour = autoOffOneHour,
@@ -89,11 +89,11 @@ public fun SettingsScreen(
             )
         }
         item {
-            SectionHeader("OFFLINE & RADIO TOOLS")
+            SectionHeader("Offline and radio tools")
             OfflineToolsEntryCard(onClick = onOpenOfflineTools)
         }
         item {
-            SectionHeader("NOSTR RELAYS")
+            SectionHeader("Internet relays")
             NostrRelayEditorCard(
                 newRelayDraft = newRelayDraft,
                 onDraftChange = { newRelayDraft = it },
@@ -108,7 +108,7 @@ public fun SettingsScreen(
             RelayRowItem(relayUrl = relayUrl, onRemove = { onUpdateRelays(consent.configuredRelays - relayUrl) })
         }
         item {
-            SectionHeader("DEVICE & PRIVACY")
+            SectionHeader("Device and privacy")
             MeshServiceDiagnosticsCard(
                 missingPermissionsCount = missingPermissions.size,
                 onGrantPermissions = {
@@ -139,7 +139,7 @@ public fun SettingsScreen(
         item { ClearChatHistoryCard(onRequestClearAll = { showClearAllDialog = true }) }
         item {
             Text(
-                text = "Panic Wipe: triple-tap \"OmniMesh\" in the top bar for a cancellable 3-second wipe.",
+                text = "Panic Wipe: triple-tap \"Sasayaki\" in the top bar for a cancellable 3-second wipe.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -160,9 +160,9 @@ public fun SettingsScreen(
 private fun SectionHeader(label: String) {
     Text(
         text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(start = 4.dp, bottom = 7.dp),
     )
 }
 

@@ -35,7 +35,7 @@ public data class AndroidDataLayerConfig(
     val noBackupDir: File? = null,
     val databaseFile: File? = null,
     val cacheDir: File? = null,
-    val initialDisplayName: String = "OmniMesh User",
+    val initialDisplayName: String = "Sasayaki User",
     val nostrProfile: NostrLinkProfile = NostrLinkProfile.STANDARD,
     val allowCleartextWsForTests: Boolean = false,
     val onDatabaseClosed: (() -> Unit)? = null,

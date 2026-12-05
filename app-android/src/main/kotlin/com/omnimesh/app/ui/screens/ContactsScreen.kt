@@ -169,8 +169,8 @@ private fun OwnIdentityCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
@@ -178,7 +178,12 @@ private fun OwnIdentityCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Your Contact Card", style = MaterialTheme.typography.titleMedium)
+            Text("Your contact card", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                text = "Ask someone to scan this code in Sasayaki to add you.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (qrBitmap != null) {
                 Box(
                     modifier =
@@ -226,7 +231,7 @@ private fun OwnIdentityCard(
             OutlinedButton(
                 onClick = {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("OmniMesh Contact", identity.contactCardPayload))
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("Sasayaki Contact", identity.contactCardPayload))
                 },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),

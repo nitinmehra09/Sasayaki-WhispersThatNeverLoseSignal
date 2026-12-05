@@ -74,6 +74,10 @@ The letters in **A → B → C** label the three phones, independently of the tw
 
 See [Phase Ownership in the project brief](OmniMesh-Project-Doc.md#phase-ownership) for A and B assignments and exit checks for every phase. Confirm the next phase's detailed task IDs, dependencies, and verification with both contributors as its preceding gate passes. Add that checklist here before starting the phase.
 
+## Android UI preview
+
+- [x] Verify the blue-and-white light appearance and black-and-silver dark appearance in preview `0.2.1-pre-gate`. Debug build, 32 Android tests, Kotlin style checks, and the Android 15 emulator upgrade and screen checks passed.
+
 ## Working Rules
 
 - Use small pull requests. Both contributors can build and run the entire app. CI must pass before merge.

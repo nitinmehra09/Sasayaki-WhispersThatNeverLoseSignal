@@ -362,9 +362,9 @@ public class BleSpikeController(
                 val ephemeralHex = serviceData?.joinToString(separator = "") { "%02x".format(it) }.orEmpty()
                 val peerName =
                     if (hasAllRequiredPermissions()) {
-                        device.name ?: "OmniMesh Peer"
+                        device.name ?: "Sasayaki Peer"
                     } else {
-                        "OmniMesh Peer"
+                        "Sasayaki Peer"
                     }
                 val peer =
                     DiscoveredSpikePeer(

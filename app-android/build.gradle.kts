@@ -21,8 +21,8 @@ android {
             libs.versions.targetSdk
                 .get()
                 .toInt()
-        versionCode = 1
-        versionName = "0.2.0-pre-gate"
+        versionCode = 2
+        versionName = "0.2.1-pre-gate"
     }
 
     signingConfigs {
